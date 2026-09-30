@@ -78,7 +78,7 @@ public interface GameStateAccessor
 	 * Locally-cached price for an item id (RuneLite {@code ItemManager}). Returns 0 when
 	 * unknown. This performs no network I/O; it reads RuneLite's in-memory price cache.
 	 */
-	int getItemPrice(int itemId);
+	long getItemPrice(int itemId);
 
 	/** Value of a varbit by id (used for achievement-diary completion). */
 	int getVarbitValue(int varbitId);

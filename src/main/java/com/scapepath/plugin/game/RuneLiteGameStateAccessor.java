@@ -127,7 +127,7 @@ public class RuneLiteGameStateAccessor implements GameStateAccessor
 	}
 
 	@Override
-	public int getItemPrice(int itemId)
+	public long getItemPrice(int itemId)
 	{
 		return itemManager.getItemPrice(itemId);
 	}

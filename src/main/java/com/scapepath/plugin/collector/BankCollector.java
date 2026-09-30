@@ -101,10 +101,10 @@ public class BankCollector implements AccountDataCollector
 		long total = 0;
 		for (ItemSnapshot item : items)
 		{
-			final int price = game.getItemPrice(item.getId());
+			final long price = game.getItemPrice(item.getId());
 			if (price > 0)
 			{
-				total += (long) price * item.getQuantity();
+				total += price * item.getQuantity();
 			}
 		}
 		return total;

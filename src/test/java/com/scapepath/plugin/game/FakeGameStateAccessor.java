@@ -177,7 +177,7 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	}
 
 	@Override
-	public int getItemPrice(int itemId)
+	public long getItemPrice(int itemId)
 	{
 		return prices.getOrDefault(itemId, 0);
 	}
