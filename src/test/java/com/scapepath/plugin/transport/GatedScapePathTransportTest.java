@@ -22,6 +22,8 @@ public class GatedScapePathTransportTest
 		int linkCalls;
 		int syncCalls;
 		int disconnectCalls;
+		int dropCalls;
+		int updatesCalls;
 
 		@Override
 		public LinkOutcome link(String code, @Nullable Long accountHash, @Nullable String rsn,
@@ -36,6 +38,19 @@ public class GatedScapePathTransportTest
 		{
 			syncCalls++;
 			return SyncOutcome.of(SyncOutcome.Kind.SUCCESS);
+		}
+
+		@Override
+		public void drop(String deviceToken, String dropJson)
+		{
+			dropCalls++;
+		}
+
+		@Override
+		public UpdatesOutcome updates(String deviceToken, long accountHash)
+		{
+			updatesCalls++;
+			return UpdatesOutcome.success(com.scapepath.plugin.updates.PluginUpdates.EMPTY);
 		}
 
 		@Override
@@ -54,10 +69,14 @@ public class GatedScapePathTransportTest
 		final ScapePathTransport.LinkOutcome link = gated.link("CODE", 1L, "rsn", "IRONMAN");
 		final ScapePathTransport.SyncOutcome sync = gated.sync("token", "{}");
 		gated.disconnect("token");
+		gated.drop("token", "{}");
+		gated.updates("token", 1L);
 
 		// The real transport was never touched — no request left the process.
 		assertEquals(0, delegate.linkCalls);
 		assertEquals(0, delegate.syncCalls);
+		assertEquals(0, delegate.dropCalls);
+		assertEquals(0, delegate.updatesCalls);
 		assertEquals(0, delegate.disconnectCalls);
 
 		// And callers get safe, non-authenticating outcomes.

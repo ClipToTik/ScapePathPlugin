@@ -6,6 +6,8 @@ package com.scapepath.plugin.transport;
 
 import com.google.gson.JsonObject;
 import com.scapepath.plugin.ScapePath;
+import com.scapepath.plugin.updates.PluginUpdates;
+import com.scapepath.plugin.updates.UpdatesParser;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -156,6 +158,63 @@ class OkHttpScapePathTransport implements ScapePathTransport
 		{
 			log.debug("ScapePath sync: network error");
 			return SyncOutcome.of(SyncOutcome.Kind.NETWORK_ERROR);
+		}
+	}
+
+	@Override
+	public void drop(String deviceToken, String dropJson)
+	{
+		final Request request = new Request.Builder()
+			.url(url("api/runelite/drop"))
+			.header("Authorization", "Bearer " + deviceToken)
+			.post(RequestBody.create(JSON, dropJson))
+			.build();
+
+		try (Response response = client.newCall(request).execute())
+		{
+			log.debug("ScapePath drop: status {}", response.code());
+		}
+		catch (IOException e)
+		{
+			log.debug("ScapePath drop: network error");
+		}
+	}
+
+	@Override
+	public UpdatesOutcome updates(String deviceToken, long accountHash)
+	{
+		final JsonObject body = new JsonObject();
+		body.addProperty("accountHash", String.valueOf(accountHash));
+		final Request request = new Request.Builder()
+			.url(url("api/runelite/updates"))
+			.header("Authorization", "Bearer " + deviceToken)
+			.post(RequestBody.create(JSON, body.toString()))
+			.build();
+
+		try (Response response = client.newCall(request).execute())
+		{
+			final int status = response.code();
+			if (status == 200)
+			{
+				final PluginUpdates updates = UpdatesParser.parse(parse(response));
+				return updates == null ? UpdatesOutcome.of(UpdatesOutcome.Kind.UNAVAILABLE)
+					: UpdatesOutcome.success(updates);
+			}
+			if (status == 401)
+			{
+				return UpdatesOutcome.of(UpdatesOutcome.Kind.UNAUTHORIZED);
+			}
+			if (status == 409)
+			{
+				return UpdatesOutcome.of(UpdatesOutcome.Kind.NOT_LINKED);
+			}
+			log.debug("ScapePath updates: unexpected status {}", status);
+			return UpdatesOutcome.unavailable(parseRetryAfter(response.header("Retry-After")));
+		}
+		catch (IOException e)
+		{
+			log.debug("ScapePath updates: network error");
+			return UpdatesOutcome.of(UpdatesOutcome.Kind.UNAVAILABLE);
 		}
 	}
 

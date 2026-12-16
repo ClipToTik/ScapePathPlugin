@@ -13,14 +13,21 @@ synchronizes to your ScapePath account when you choose to connect.
   credential.
 - **Opt-in HTTPS sync to ScapePath.** In the plugin's side panel you can connect your
   ScapePath account:
-  1. On the ScapePath website Profile, generate a one-time **connection code**.
+  1. At scapepath.com/runelite, generate a one-time **connection code**.
   2. Enter that code in the plugin panel and press **Connect**.
   3. The plugin exchanges the code for a ScapePath **device token** over HTTPS
      (`POST /api/runelite/link`) and stores only that token locally (never shown again).
   4. While connected, your snapshot is synced over HTTPS (`POST /api/runelite/sync`,
      `Authorization: Bearer <device token>`) — automatically (throttled to at most once
      every few minutes) and via **Sync now**.
-  5. **Disconnect** from the panel (or from the website) revokes the connection.
+  5. Optionally turn on **Post big drops** to post drops worth 500K or more, new pets and
+     new collection log uniques to your ScapePath feed (`POST /api/runelite/drop`). It is a
+     separate setting, off by default.
+  6. While you are logged in, the panel shows your ScapePath duel, Skill of the Month, weekly
+     skill and boss races and Clan Clash below **Sync now** (`POST /api/runelite/updates`,
+     asked at most every few minutes). When something is new you get one chat message, only
+     visible to you, and never the same one twice. Turn it off with **Event chat message**.
+  7. **Disconnect** from the panel (or from the website) revokes the connection.
 - **Nothing is sent until you connect**, only your own account state is ever sent, and the
   device token is a revocable ScapePath credential — never a RuneScape/Jagex/Google/
   RuneLite credential, password, cookie, or session token. If the network is unavailable
@@ -73,7 +80,7 @@ Then in the client:
 1. Open the **Configuration** (wrench) panel.
 2. Search **ScapePath** — it appears in the plugin list.
 3. Toggle it on, then open the **ScapePath** side panel (navigation button).
-4. Under **ScapePath connection**, paste a connection code from the website Profile and
+4. Under **ScapePath connection**, paste the connection code from scapepath.com/runelite and
    press **Connect**, then use **Sync now** / **Disconnect**. The config panel's
    **Account Sync → Automatic sync** toggle controls periodic background syncing.
 
@@ -141,6 +148,15 @@ com.scapepath.plugin
 │   ├── OsrsAccountType           normalized account type (from account-type varbit)
 │   ├── BankTracker               stateful interface-gated bank cache + freshness
 │   └── DiaryDefinitions          auditable region/tier → varbit table (Karamja special)
+├── drops
+│   ├── DropReporter          decides which loot to report (opt-in, 400K local floor)
+│   └── DropMessages          reads kill count, collection log and pet game messages
+├── updates
+│   ├── PluginUpdates         the duel, competitions and news the website sends
+│   ├── UpdatesParser         tolerant JSON reader for that answer
+│   ├── UpdatesService        asks while logged in, per character; drives panel and chat
+│   ├── UpdatesView           what the panel can currently say
+│   └── NewsAnnouncer         one chat line for news, remembered so it never repeats
 ├── connection
 │   ├── ConnectionState       DISCONNECTED / CONNECTING / CONNECTED / SYNCING / OFFLINE / ERROR
 │   ├── ConnectionManager     link/sync/disconnect lifecycle; dispatches all network off-thread
@@ -186,7 +202,8 @@ com.scapepath.plugin
 │   ├── ScapePathTransport    HTTPS transport seam (link/sync/disconnect)
 │   └── OkHttpScapePathTransport  the ONE networking class (RuneLite-bundled OkHttp, HTTPS)
 └── ui
-    └── ScapePathPanel        side panel: connection controls + snapshot view + payload preview
+    ├── ScapePathPanel        side panel: connection controls + data disclosure
+    └── StandingsView         duel and competition cards under the sync button
 ```
 
 ## Live updates

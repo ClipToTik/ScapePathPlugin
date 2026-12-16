@@ -4,6 +4,7 @@
  */
 package com.scapepath.plugin.transport;
 
+import com.scapepath.plugin.updates.PluginUpdates;
 import javax.annotation.Nullable;
 
 /**
@@ -24,6 +25,12 @@ public interface ScapePathTransport
 
 	/** Upload a serialized snapshot payload, authenticated by the device token. */
 	SyncOutcome sync(String deviceToken, String payloadJson);
+
+	/** Report one drop. Best-effort: a drop that does not get through is not retried. */
+	void drop(String deviceToken, String dropJson);
+
+	/** Read the duel, competitions and news for one character. Changes nothing on the server. */
+	UpdatesOutcome updates(String deviceToken, long accountHash);
 
 	/** Best-effort server-side revoke. Never throws; failures are swallowed. */
 	void disconnect(String deviceToken);
@@ -71,6 +78,54 @@ public interface ScapePathTransport
 		public String getRsn()
 		{
 			return rsn;
+		}
+	}
+
+	/** Outcome of asking for updates. On success {@link #getUpdates()} is non-null. */
+	final class UpdatesOutcome
+	{
+		public enum Kind { SUCCESS, UNAUTHORIZED, NOT_LINKED, UNAVAILABLE }
+
+		private final Kind kind;
+		@Nullable private final PluginUpdates updates;
+		private final long retryAfterSeconds;
+
+		private UpdatesOutcome(Kind kind, @Nullable PluginUpdates updates, long retryAfterSeconds)
+		{
+			this.kind = kind;
+			this.updates = updates;
+			this.retryAfterSeconds = retryAfterSeconds;
+		}
+
+		public static UpdatesOutcome success(PluginUpdates updates)
+		{
+			return new UpdatesOutcome(Kind.SUCCESS, updates, 0);
+		}
+
+		public static UpdatesOutcome of(Kind kind)
+		{
+			return new UpdatesOutcome(kind, null, 0);
+		}
+
+		public static UpdatesOutcome unavailable(long retryAfterSeconds)
+		{
+			return new UpdatesOutcome(Kind.UNAVAILABLE, null, Math.max(0, retryAfterSeconds));
+		}
+
+		public Kind getKind()
+		{
+			return kind;
+		}
+
+		@Nullable
+		public PluginUpdates getUpdates()
+		{
+			return updates;
+		}
+
+		public long getRetryAfterSeconds()
+		{
+			return retryAfterSeconds;
 		}
 	}
 

@@ -52,6 +52,12 @@ public class ScapePathConfigTest
 	}
 
 	@Test
+	public void postingDropsIsASeparateOptIn()
+	{
+		assertFalse(new ScapePathConfig() {}.postDrops());
+	}
+
+	@Test
 	public void exactRequiredWarningIsPresent() throws NoSuchMethodException
 	{
 		assertEquals(REQUIRED_WARNING, syncConfigItem().warning());

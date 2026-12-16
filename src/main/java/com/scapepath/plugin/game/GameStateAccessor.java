@@ -80,6 +80,12 @@ public interface GameStateAccessor
 	 */
 	long getItemPrice(int itemId);
 
+	/** The plain version of an item: a bank note or placeholder becomes the item itself. */
+	int canonicalItemId(int itemId);
+
+	/** {@code true} on Leagues, Deadman, beta, tournament and other worlds that are not the main game. */
+	boolean isTemporaryWorld();
+
 	/** Value of a varbit by id (used for achievement-diary completion). */
 	int getVarbitValue(int varbitId);
 

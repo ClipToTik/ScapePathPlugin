@@ -27,6 +27,7 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	private String playerName = null;
 	private int accountTypeVarbit = -1;
 	private int world = 0;
+	private boolean temporaryWorld = false;
 
 	private final Map<Skill, Integer> levels = new EnumMap<>(Skill.class);
 	private final Map<Skill, Integer> xp = new EnumMap<>(Skill.class);
@@ -54,6 +55,12 @@ public class FakeGameStateAccessor implements GameStateAccessor
 		this.accountTypeVarbit = -1;
 		this.accountHash = -1L;
 		this.world = 0;
+		return this;
+	}
+
+	public FakeGameStateAccessor temporaryWorld(boolean on)
+	{
+		this.temporaryWorld = on;
 		return this;
 	}
 
@@ -180,6 +187,18 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	public long getItemPrice(int itemId)
 	{
 		return prices.getOrDefault(itemId, 0);
+	}
+
+	@Override
+	public int canonicalItemId(int itemId)
+	{
+		return itemId;
+	}
+
+	@Override
+	public boolean isTemporaryWorld()
+	{
+		return temporaryWorld;
 	}
 
 	@Override

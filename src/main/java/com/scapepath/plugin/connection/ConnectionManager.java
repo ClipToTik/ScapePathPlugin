@@ -285,10 +285,7 @@ public class ConnectionManager
 				case UNAUTHORIZED:
 					// Server revoked the token (or it is otherwise invalid). Tear down locally
 					// and ask the user to reconnect.
-					tokenStore.clear();
-					lastSyncAt = null;
-					lastError = "ScapePath disconnected this client. Reconnect from your profile.";
-					transition(ConnectionState.DISCONNECTED);
+					dropRevokedToken(token);
 					break;
 				case NETWORK_ERROR:
 					transition(ConnectionState.OFFLINE);
@@ -308,6 +305,60 @@ public class ConnectionManager
 		{
 			syncInFlight.set(false);
 		}
+	}
+
+	/** Send one drop report. No-op (no request) when sync is off or not linked. */
+	public void sendDrop(String dropJson)
+	{
+		if (!syncEnabled.getAsBoolean() || !tokenStore.has())
+		{
+			return;
+		}
+		executor.execute(() ->
+		{
+			final String token = tokenStore.get();
+			// Re-check the opt-in when the request would actually go out.
+			if (token != null && !token.isEmpty() && syncEnabled.getAsBoolean())
+			{
+				transport.drop(token, dropJson);
+			}
+		});
+	}
+
+	/**
+	 * Ask for the player's duel, competitions and news. Returns false, and makes no request,
+	 * when sync is off or nothing is linked; otherwise {@code onResult} is always called once,
+	 * off the client thread.
+	 */
+	public boolean fetchUpdates(long accountHash, Consumer<ScapePathTransport.UpdatesOutcome> onResult)
+	{
+		final String token = tokenStore.get();
+		if (!syncEnabled.getAsBoolean() || token == null || token.isEmpty())
+		{
+			return false;
+		}
+		executor.execute(() ->
+		{
+			ScapePathTransport.UpdatesOutcome outcome =
+				ScapePathTransport.UpdatesOutcome.of(ScapePathTransport.UpdatesOutcome.Kind.UNAVAILABLE);
+			try
+			{
+				// Re-check the opt-in when the request would actually go out.
+				if (syncEnabled.getAsBoolean())
+				{
+					outcome = transport.updates(token, accountHash);
+				}
+			}
+			finally
+			{
+				onResult.accept(outcome);
+			}
+			if (outcome.getKind() == ScapePathTransport.UpdatesOutcome.Kind.UNAUTHORIZED)
+			{
+				dropRevokedToken(token);
+			}
+		});
+		return true;
 	}
 
 	/**
@@ -332,6 +383,19 @@ public class ConnectionManager
 	}
 
 	/* --------------------------------- helpers -------------------------------- */
+
+	/** The server no longer accepts this token. Ignored if the user has linked again since. */
+	private synchronized void dropRevokedToken(String token)
+	{
+		if (!token.equals(tokenStore.get()))
+		{
+			return;
+		}
+		tokenStore.clear();
+		lastSyncAt = null;
+		lastError = "ScapePath disconnected this client. Get a new code at scapepath.com/runelite.";
+		transition(ConnectionState.DISCONNECTED);
+	}
 
 	private void fail(String message)
 	{

@@ -78,6 +78,9 @@ public class ConnectionManagerTest
 		int linkCalls;
 		int syncCalls;
 		int disconnectCalls;
+		int dropCalls;
+		int updatesCalls;
+		UpdatesOutcome updatesResult = UpdatesOutcome.success(com.scapepath.plugin.updates.PluginUpdates.EMPTY);
 		String lastTokenSeen;
 		String lastPayloadSeen;
 
@@ -95,6 +98,20 @@ public class ConnectionManagerTest
 			lastTokenSeen = deviceToken;
 			lastPayloadSeen = payloadJson;
 			return syncResult;
+		}
+
+		@Override
+		public void drop(String deviceToken, String dropJson)
+		{
+			dropCalls++;
+		}
+
+		@Override
+		public UpdatesOutcome updates(String deviceToken, long accountHash)
+		{
+			updatesCalls++;
+			lastTokenSeen = deviceToken;
+			return updatesResult;
 		}
 
 		@Override
@@ -120,6 +137,36 @@ public class ConnectionManagerTest
 	}
 
 	/* ------------------------------ tests ------------------------------ */
+
+	@Test
+	public void updatesNeedSyncOnAndALink()
+	{
+		final FakeTransport t = new FakeTransport();
+		assertFalse(manager(new FakeTokenStore("tok"), t, () -> false).fetchUpdates(1L, o -> { }));
+		assertFalse(manager(new FakeTokenStore(null), t).fetchUpdates(1L, o -> { }));
+		assertEquals(0, t.updatesCalls);
+
+		final ScapePathTransport.UpdatesOutcome[] got = new ScapePathTransport.UpdatesOutcome[1];
+		assertTrue(manager(new FakeTokenStore("tok"), t).fetchUpdates(1L, o -> got[0] = o));
+		assertEquals("tok", t.lastTokenSeen);
+		assertEquals(ScapePathTransport.UpdatesOutcome.Kind.SUCCESS, got[0].getKind());
+	}
+
+	@Test
+	public void updatesWithARevokedTokenDisconnect()
+	{
+		final FakeTokenStore store = new FakeTokenStore("tok");
+		final FakeTransport t = new FakeTransport();
+		t.updatesResult = ScapePathTransport.UpdatesOutcome.of(ScapePathTransport.UpdatesOutcome.Kind.UNAUTHORIZED);
+		final ConnectionManager cm = manager(store, t);
+		cm.restore();
+		// A link made while the request was out survives that request's refusal.
+		cm.fetchUpdates(1L, o -> store.set("newer"));
+		assertEquals(ConnectionState.CONNECTED, cm.getState());
+		cm.fetchUpdates(1L, o -> { });
+		assertEquals(ConnectionState.DISCONNECTED, cm.getState());
+		assertNull(store.get());
+	}
 
 	@Test
 	public void restoreConnectedWhenTokenPresent()
@@ -486,5 +533,17 @@ public class ConnectionManagerTest
 		cm.setSnapshotSupplier(() -> null); // nothing collected yet
 		cm.syncNow();
 		assertEquals(0, transport.syncCalls);
+	}
+
+	@Test
+	public void dropsOnlyGoOutWhenLinkedAndSyncIsOn()
+	{
+		final FakeTransport transport = new FakeTransport();
+		final FakeTokenStore linked = new FakeTokenStore("tok");
+		manager(linked, transport, () -> false).sendDrop("{}");
+		manager(new FakeTokenStore(null), transport).sendDrop("{}");
+		assertEquals(0, transport.dropCalls);
+		manager(linked, transport).sendDrop("{}");
+		assertEquals(1, transport.dropCalls);
 	}
 }

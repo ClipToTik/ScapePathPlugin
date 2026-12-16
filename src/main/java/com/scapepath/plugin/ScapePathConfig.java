@@ -24,6 +24,8 @@ public interface ScapePathConfig extends Config
 	// deliberately NOT reused so existing users do not inherit their previous
 	// (default-on) value; this new key defaults to false and requires explicit opt-in.
 	String KEY_SYNC_ENABLED = "scapePathDataSyncEnabled";
+	String KEY_POST_DROPS = "scapePathPostDrops";
+	String KEY_EVENT_MESSAGES = "scapePathEventMessages";
 
 	@ConfigSection(
 		name = "Connection",
@@ -67,5 +69,34 @@ public interface ScapePathConfig extends Config
 	default boolean syncEnabled()
 	{
 		return false;
+	}
+
+	@ConfigItem(
+		keyName = KEY_POST_DROPS,
+		name = "Post big drops",
+		description = "Post your drops worth 500K or more, new pets and new collection log uniques to your "
+			+ "ScapePath feed, where other players can see them. Sends the item ids and amounts, where "
+			+ "they came from and your kill count. Needs account data sync on and a connected account. "
+			+ "Who can see them, and the minimum value, are set on the ScapePath website.",
+		warning = "This posts your drops on the ScapePath website, where other players can see them.",
+		section = accountSyncSection,
+		position = 1
+	)
+	default boolean postDrops()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = KEY_EVENT_MESSAGES,
+		name = "Event chat message",
+		description = "Show one chat message, only to you, when there is something new in your ScapePath duel "
+			+ "or competitions. Each thing is mentioned once. Needs account data sync on and a connected account.",
+		section = accountSyncSection,
+		position = 2
+	)
+	default boolean eventMessages()
+	{
+		return true;
 	}
 }

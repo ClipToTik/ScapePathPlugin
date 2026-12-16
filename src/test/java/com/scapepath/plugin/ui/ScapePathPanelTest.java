@@ -14,6 +14,8 @@ import com.scapepath.plugin.collector.SkillsCollector;
 import com.scapepath.plugin.connection.ConnectionState;
 import com.scapepath.plugin.game.FakeGameStateAccessor;
 import com.scapepath.plugin.snapshot.AccountSnapshot;
+import com.scapepath.plugin.updates.UpdatesParserTest;
+import com.scapepath.plugin.updates.UpdatesView;
 import java.awt.Component;
 import java.awt.Container;
 import java.time.Instant;
@@ -136,7 +138,7 @@ public class ScapePathPanelTest
 		assertTrue("disconnected view must offer a Connect button", hasButton(panel, "Connect"));
 		final String text = String.join("\n", allText(panel));
 		assertTrue("must instruct the user to generate a one-time code",
-			text.contains("Generate RuneLite Code"));
+			text.contains("scapepath.com/runelite"));
 		assertTrue("must make clear the field takes a one-time connection code",
 			text.contains("one-time"));
 	}
@@ -151,6 +153,48 @@ public class ScapePathPanelTest
 		assertTrue("connected view must offer Disconnect", hasButton(panel, "Disconnect"));
 		final String text = String.join("\n", allText(panel));
 		assertTrue("connected view must confirm the connection", text.contains("Connected"));
+	}
+
+	@Test
+	public void standingsShowAndCountXpGainedSince() throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		panel.updateConnection(ConnectionState.CONNECTED, true, Instant.now(), null);
+		panel.updateStandings(new UpdatesView(UpdatesView.Status.READY, UpdatesParserTest.parse(UpdatesParserTest.SAMPLE)));
+		drainEdt();
+		String text = String.join("\n", allText(panel));
+		assertTrue(text, text.contains("Ahead by 26,300 XP"));
+		assertTrue(text, text.contains("You're #12 of 40"));
+		assertTrue(text, text.contains("84,250 XP gained"));
+		assertTrue(text, text.contains("1,500 XP to #11"));
+
+		final CollectorRegistry registry = new CollectorRegistry();
+		registry.register(new IdentityCollector());
+		registry.register(new SkillsCollector());
+		final AccountSnapshot later = registry.buildSnapshot(new FakeGameStateAccessor()
+			.loggedIn("Zezima", 302, 0, 7L).allSkills(99, 13_034_431 + 85_000));
+		panel.update(later);
+		drainEdt();
+		text = String.join("\n", allText(panel));
+		assertTrue(text, text.contains("85,000 XP gained"));
+		assertTrue(text, text.contains("750 XP to #11"));
+
+		// Leagues XP is not this account's.
+		panel.update(later, false);
+		drainEdt();
+		assertTrue(String.join("\n", allText(panel)).contains("84,250 XP gained"));
+	}
+
+	@Test
+	public void aHalfTypedCodeSurvivesSnapshots() throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		fieldsOfType(panel, JTextField.class).get(0).setText("ABC");
+		final CollectorRegistry registry = new CollectorRegistry();
+		registry.register(new IdentityCollector());
+		panel.update(registry.buildSnapshot(new FakeGameStateAccessor().loggedIn("Zezima", 302, 0, 7L)));
+		drainEdt();
+		assertEquals("ABC", fieldsOfType(panel, JTextField.class).get(0).getText());
 	}
 
 	@Test

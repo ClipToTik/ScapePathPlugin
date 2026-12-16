@@ -9,19 +9,25 @@ import com.scapepath.plugin.snapshot.AccountSnapshot;
 import com.scapepath.plugin.snapshot.CollectedSection;
 import com.scapepath.plugin.snapshot.SnapshotSectionType;
 import com.scapepath.plugin.snapshot.data.IdentityData;
+import com.scapepath.plugin.snapshot.data.SkillData;
 import com.scapepath.plugin.snapshot.data.SkillsData;
+import com.scapepath.plugin.updates.UpdatesView;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
@@ -30,22 +36,20 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
 
 /**
- * ScapePath side panel — a lightweight status &amp; control surface, not a data dashboard.
+ * ScapePath side panel: the connection and sync controls, then the player's duel and
+ * competitions, then what is shared.
  *
- * <p>It shows only what a player needs at a glance: whether ScapePath is connected, whether
- * their account is recognized, whether their progression is synced, and a concise path to
- * connect. The rich account state (skills, quests, diaries, combat achievements, bank, …) is
- * synchronized to the ScapePath website, which is the reasoning layer; it is deliberately not
- * mirrored here as a RuneLite dashboard.</p>
+ * <p>The rich account state (skills, quests, diaries, combat achievements, bank, …) is
+ * synchronized to the ScapePath website and deliberately not mirrored here.</p>
  *
  * <p>The panel uses RuneLite's native {@link PluginPanel} wrapping (fixed sidebar width,
  * vertical scrollbar as-needed, no horizontal scroll). All mutation happens on the Swing EDT.
- * The account/progress body re-renders only when a displayed value actually changes, so an
- * XP-gaining play session never churns the UI tick-by-tick.</p>
+ * Gaining XP only rewrites the lines that count it, so play never churns the UI.</p>
  */
 public class ScapePathPanel extends PluginPanel
 {
@@ -98,15 +102,21 @@ public class ScapePathPanel extends PluginPanel
 		"Advertising / analytics data",
 	};
 
-	private AccountSnapshot lastSnapshot;
-	/** Signature of the last body render; skips redundant re-renders during play. */
-	private String lastBodySignature;
+	/** Swing draws a CSS px about 1.3 wide, so this fills the panel without being cut off. */
+	private static final int NOTE_WIDTH = 160;
 
-	/** Holds the account/progress body; rebuilt only when its content changes. */
-	private final JPanel body = new JPanel();
+	/** How often "2 minutes ago" and "Ends in 3h" are redrawn while the panel is on screen. */
+	private static final int CLOCK_MILLIS = 30_000;
+
+	private AccountSnapshot lastSnapshot;
 
 	/** Connection controls (link/sync/disconnect); rebuilt on each connection update. */
 	private final JPanel connectionPanel = new JPanel();
+
+	/** Duel and competitions; shown only while connected. */
+	private final StandingsView standings = new StandingsView();
+
+	private final Timer clock = new Timer(CLOCK_MILLIS, e -> refreshTimes());
 
 	private java.util.function.Consumer<String> connectHandler = code -> { };
 	private Runnable syncHandler = () -> { };
@@ -128,20 +138,61 @@ public class ScapePathPanel extends PluginPanel
 		super(true);
 
 		add(heading("ScapePath"));
-		add(tagline("Your OSRS progression companion."));
 		add(separator());
 
 		connectionPanel.setLayout(new BoxLayout(connectionPanel, BoxLayout.Y_AXIS));
 		connectionPanel.setOpaque(false);
 		add(connectionPanel);
-		add(separator());
+		add(standings);
 
-		body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-		body.setOpaque(false);
-		add(body);
+		// What is and is not shared. Last, so the controls and standings stay above it.
+		final JPanel disclosure = new JPanel();
+		disclosure.setLayout(new BoxLayout(disclosure, BoxLayout.Y_AXIS));
+		disclosure.setOpaque(false);
+		addDataDisclosure(disclosure);
+		add(disclosure);
 
 		rebuildConnection();
-		renderEmpty();
+	}
+
+	/** The clock only runs while the panel is actually on screen. */
+	@Override
+	public void addNotify()
+	{
+		super.addNotify();
+		refreshTimes();
+		clock.start();
+	}
+
+	@Override
+	public void removeNotify()
+	{
+		clock.stop();
+		super.removeNotify();
+	}
+
+	private void refreshTimes()
+	{
+		// Never while disconnected: rebuilding would wipe a half-typed code.
+		if (connLinked)
+		{
+			rebuildConnection();
+			standings.rebuild();
+		}
+	}
+
+	/** Where competition icons come from and where clicks on a card go. */
+	public void setStandingsHelpers(java.util.function.Function<String, BufferedImage> skillIcons,
+		java.util.function.Consumer<String> browser)
+	{
+		standings.setSkillIcons(skillIcons);
+		standings.setBrowser(browser);
+	}
+
+	/** Show new standings. Safe to call from any thread. */
+	public void updateStandings(UpdatesView view)
+	{
+		SwingUtilities.invokeLater(() -> standings.setView(view));
 	}
 
 	/** Wire the connection controls to the ConnectionManager (via the plugin). */
@@ -168,11 +219,11 @@ public class ScapePathPanel extends PluginPanel
 	private void rebuildConnection()
 	{
 		connectionPanel.removeAll();
+		standings.setVisible(connLinked);
 
 		if (connLinked)
 		{
-			// Connected view: clear confirmation, the account, sync status, and controls.
-			final JLabel connected = new JLabel("✓  Connected to ScapePath");
+			final JLabel connected = new JLabel("✓  Connected");
 			connected.setFont(connected.getFont().deriveFont(Font.BOLD));
 			connected.setForeground(CONNECTED_GREEN);
 			connected.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -180,26 +231,24 @@ public class ScapePathPanel extends PluginPanel
 			connectionPanel.add(spacer(2));
 
 			final String rsn = currentRsn();
-			connectionPanel.add(kv("Account", rsn == null ? "—" : rsn));
+			if (rsn != null)
+			{
+				connectionPanel.add(kv("Account", rsn));
+			}
 			connectionPanel.add(kv("Sync", syncStatusText()));
-			connectionPanel.add(kv("Last sync", relativeTime(connLastSync)));
-
-			connectionPanel.add(spacer(4));
-			connectionPanel.add(note(connLastSync == null
-				? "ScapePath will receive your progression data on the next sync."
-				: "Your progression data is synced with ScapePath."));
 
 			final JButton syncButton = new JButton("Sync now");
-			syncButton.setAlignmentX(Component.LEFT_ALIGNMENT);
 			syncButton.addActionListener(e -> syncHandler.run());
-			connectionPanel.add(spacer(6));
-			connectionPanel.add(syncButton);
-
 			final JButton disconnectButton = new JButton("Disconnect");
-			disconnectButton.setAlignmentX(Component.LEFT_ALIGNMENT);
 			disconnectButton.addActionListener(e -> disconnectHandler.run());
-			connectionPanel.add(spacer(2));
-			connectionPanel.add(disconnectButton);
+			final JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
+			buttons.setOpaque(false);
+			buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+			buttons.add(syncButton);
+			buttons.add(disconnectButton);
+			buttons.setMaximumSize(new Dimension(Integer.MAX_VALUE, syncButton.getPreferredSize().height));
+			connectionPanel.add(spacer(6));
+			connectionPanel.add(buttons);
 		}
 		else
 		{
@@ -224,8 +273,9 @@ public class ScapePathPanel extends PluginPanel
 			connectionPanel.add(note(DISCLOSURE_4));
 
 			connectionPanel.add(spacer(8));
-			connectionPanel.add(note("1. Open ScapePath → Profile → Generate RuneLite Code."));
-			connectionPanel.add(note("2. Enter the one-time code below."));
+			connectionPanel.add(note("1. Get your one-time code at scapepath.com/runelite."));
+			connectionPanel.add(note("2. Turn on \"Enable account data sync\" in the ScapePath settings here in RuneLite."));
+			connectionPanel.add(note("3. Log in to your character and enter the code below."));
 
 			connectionPanel.add(spacer(4));
 			final JLabel codeLabel = mutedLabel("Code (one-time connection code):");
@@ -255,15 +305,10 @@ public class ScapePathPanel extends PluginPanel
 			}
 		}
 
-		// Transparency block: exactly what is and is not shared. Placed after the controls
-		// so Connect / Sync now / Disconnect always stay accessible above it. Collapsed by
-		// default to keep the panel compact.
-		addDataDisclosure();
-
 		if (connError != null && !connError.isEmpty())
 		{
 			final JLabel err = new JLabel("<html><body style='width:"
-				+ (PluginPanel.PANEL_WIDTH - 30) + "px'>" + escapeHtml(connError) + "</body></html>");
+				+ NOTE_WIDTH + "px'>" + escapeHtml(connError) + "</body></html>");
 			err.setForeground(ERROR_RED);
 			err.setAlignmentX(Component.LEFT_ALIGNMENT);
 			connectionPanel.add(spacer(4));
@@ -288,17 +333,17 @@ public class ScapePathPanel extends PluginPanel
 		{
 			return "Temporarily unavailable";
 		}
-		return connLastSync == null ? "Waiting for first sync" : "Synced";
+		return connLastSync == null ? "Waiting for first sync" : relativeTime(connLastSync);
 	}
 
 	/**
-	 * The "Data shared with ScapePath" transparency block, appended to the connection area.
+	 * The "Data shared with ScapePath" transparency block at the foot of the panel.
 	 * Lists precisely what may be transmitted and what never is. Claims here mirror the
 	 * serializer and collectors — nothing is asserted that the code does not actually do.
 	 */
-	private void addDataDisclosure()
+	private void addDataDisclosure(JPanel parent)
 	{
-		final JPanel c = collapsibleInto(connectionPanel, "Data shared with ScapePath", true);
+		final JPanel c = collapsibleInto(parent, "Data shared with ScapePath", true);
 		c.add(note("Only the local player's own account state is synchronized."));
 		c.add(spacer(4));
 		c.add(mutedBold("Potentially transmitted:"));
@@ -316,6 +361,9 @@ public class ScapePathPanel extends PluginPanel
 		c.add(note("Bank information follows the plugin's freshness rules: it is included "
 			+ "only after you open your bank, cached bank data is marked stale, and it is "
 			+ "never fabricated when unavailable."));
+		c.add(spacer(4));
+		c.add(note("To show your duel and competitions, the plugin asks ScapePath for them every "
+			+ "few minutes while you are logged in, sending only your account's ID."));
 	}
 
 	/**
@@ -385,100 +433,43 @@ public class ScapePathPanel extends PluginPanel
 	/** Update the panel from a snapshot. Safe to call from any thread. */
 	public void update(AccountSnapshot snapshot)
 	{
-		SwingUtilities.invokeLater(() -> render(snapshot));
-	}
-
-	private void render(AccountSnapshot snapshot)
-	{
-		this.lastSnapshot = snapshot;
-
-		if (snapshot == null)
-		{
-			if (lastBodySignature != null)
-			{
-				lastBodySignature = null;
-				renderEmpty();
-			}
-			return;
-		}
-
-		final String signature = bodySignature(snapshot);
-		if (signature.equals(lastBodySignature))
-		{
-			// Nothing the panel displays has changed — skip the Swing rebuild entirely. The
-			// connection area (RSN, sync time) is refreshed by updateConnection separately.
-			return;
-		}
-		lastBodySignature = signature;
-
-		final IdentityData id = identity();
-		final boolean loggedIn = id != null;
-
-		body.removeAll();
-		if (!loggedIn)
-		{
-			renderLoggedOutBody();
-		}
-		else
-		{
-			renderAccountAndProgress(snapshot, id);
-		}
-
-		// Keep the connected-view RSN in step with the latest snapshot.
-		rebuildConnection();
-
-		body.revalidate();
-		body.repaint();
+		update(snapshot, true);
 	}
 
 	/**
-	 * A compact fingerprint of everything the body displays. When it is unchanged between
-	 * snapshots the panel does not re-render, which prevents per-tick UI churn while training.
+	 * Update the panel from a snapshot. Safe to call from any thread.
+	 *
+	 * @param countXp false on Leagues and other temporary worlds, whose XP isn't the account's
 	 */
-	private String bodySignature(AccountSnapshot snapshot)
+	public void update(AccountSnapshot snapshot, boolean countXp)
 	{
-		final IdentityData id = identity();
-		if (id == null)
+		SwingUtilities.invokeLater(() ->
 		{
-			return "out";
-		}
-		final CollectedSection s = snapshot.getSection(SnapshotSectionType.SKILLS);
-		final SkillsData sd = s != null && s.getData() instanceof SkillsData ? (SkillsData) s.getData() : null;
-		return "in|" + id.getRsn() + "|" + id.getAccountType() + "|"
-			+ (sd == null ? "?" : sd.getTotalLevel() + "|" + sd.getCombatLevel());
+			final String before = currentRsn();
+			this.lastSnapshot = snapshot;
+			standings.setXp(countXp ? xpBySkill(snapshot) : Collections.emptyMap());
+			// Only the connected view shows the name, and rebuilding the other would wipe a
+			// half-typed code.
+			if (connLinked && !Objects.equals(before, currentRsn()))
+			{
+				rebuildConnection();
+			}
+		});
 	}
 
-	private void renderEmpty()
+	private static Map<String, Integer> xpBySkill(AccountSnapshot snapshot)
 	{
-		body.removeAll();
-		renderLoggedOutBody();
-		body.revalidate();
-		body.repaint();
-	}
-
-	private void renderLoggedOutBody()
-	{
-		body.add(sectionHeader("Account"));
-		body.add(note("Log in to OSRS and ScapePath will recognize your account."));
-	}
-
-	private void renderAccountAndProgress(AccountSnapshot snapshot, IdentityData id)
-	{
-		body.add(sectionHeader("Account"));
-		body.add(kv("RSN", id.getRsn() == null ? "—" : id.getRsn()));
-		if (id.getAccountType() != null)
+		final CollectedSection s = snapshot == null ? null : snapshot.getSection(SnapshotSectionType.SKILLS);
+		if (s == null || !(s.getData() instanceof SkillsData))
 		{
-			body.add(kv("Type", id.getAccountType()));
+			return Collections.emptyMap();
 		}
-
-		final CollectedSection s = snapshot.getSection(SnapshotSectionType.SKILLS);
-		if (s != null && s.getData() instanceof SkillsData)
+		final Map<String, Integer> xp = new HashMap<>();
+		for (SkillData skill : ((SkillsData) s.getData()).getSkills())
 		{
-			final SkillsData sd = (SkillsData) s.getData();
-			body.add(sectionHeader("Progress"));
-			body.add(kv("Total level", String.valueOf(sd.getTotalLevel())));
-			body.add(kv("Combat level", String.valueOf(sd.getCombatLevel())));
+			xp.put(skill.getName(), skill.getXp());
 		}
+		return xp;
 	}
 
 	/** Disclosure triangle prefix: ▾ when expanded, ▸ when collapsed. */
@@ -514,18 +505,8 @@ public class ScapePathPanel extends PluginPanel
 	{
 		final JLabel label = new JLabel(text);
 		label.setFont(label.getFont().deriveFont(Font.BOLD, 16f));
-		label.setForeground(ColorScheme.BRAND_ORANGE);
+		label.setForeground(StandingsView.GOLD);
 		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		return label;
-	}
-
-	/** A muted one-line subtitle under the heading. */
-	private static JLabel tagline(String text)
-	{
-		final JLabel label = new JLabel(text);
-		label.setForeground(Color.LIGHT_GRAY);
-		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		label.setBorder(BorderFactory.createEmptyBorder(1, 0, 4, 0));
 		return label;
 	}
 
@@ -537,22 +518,6 @@ public class ScapePathPanel extends PluginPanel
 		line.setMinimumSize(new Dimension(0, 1));
 		line.setPreferredSize(new Dimension(PluginPanel.PANEL_WIDTH, 1));
 		return line;
-	}
-
-	/** A bold section header stacked in the body; adds a little space above. */
-	private static Component sectionHeader(String text)
-	{
-		final JPanel wrap = new JPanel(new BorderLayout());
-		wrap.setOpaque(false);
-		wrap.setBorder(BorderFactory.createEmptyBorder(10, 0, 3, 0));
-		wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
-		final JLabel label = new JLabel(text);
-		label.setFont(label.getFont().deriveFont(Font.BOLD));
-		label.setForeground(ColorScheme.BRAND_ORANGE);
-		wrap.add(label, BorderLayout.WEST);
-		// Cap height so BoxLayout never stretches the header vertically.
-		wrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, label.getPreferredSize().height + 13));
-		return wrap;
 	}
 
 	/** A key (left) / value (right) row that fits the fixed panel width. */
@@ -590,9 +555,9 @@ public class ScapePathPanel extends PluginPanel
 	private static Component note(String text)
 	{
 		// HTML-wrap so long notes wrap to the fixed panel width instead of being clipped or
-		// forcing horizontal overflow. Width is a little under PANEL_WIDTH to allow insets.
+		// forcing horizontal overflow. See NOTE_WIDTH.
 		final JLabel label = new JLabel(
-			"<html><body style='width:" + (PluginPanel.PANEL_WIDTH - 30) + "px'>"
+			"<html><body style='width:" + NOTE_WIDTH + "px'>"
 				+ escapeHtml(text) + "</body></html>");
 		label.setForeground(Color.LIGHT_GRAY);
 		label.setAlignmentX(Component.LEFT_ALIGNMENT);

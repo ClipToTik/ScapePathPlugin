@@ -21,6 +21,7 @@ import com.scapepath.plugin.connection.ConfigTokenStore;
 import com.scapepath.plugin.connection.ConnectionManager;
 import com.scapepath.plugin.connection.ConnectionState;
 import com.scapepath.plugin.connection.TokenStore;
+import com.scapepath.plugin.drops.DropReporter;
 import com.scapepath.plugin.game.BankTracker;
 import com.scapepath.plugin.game.CollectionLogDefinitions;
 import com.scapepath.plugin.game.CombatAchievementDefinitions;
@@ -31,11 +32,17 @@ import com.scapepath.plugin.snapshot.SnapshotService;
 import com.scapepath.plugin.transport.GatedScapePathTransport;
 import com.scapepath.plugin.transport.ScapePathTransport;
 import com.scapepath.plugin.ui.ScapePathPanel;
+import com.scapepath.plugin.updates.UpdatesService;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.GameState;
+import net.runelite.api.Skill;
+import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
@@ -48,25 +55,36 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.callback.ClientThread;
+import net.runelite.client.chat.ChatColorType;
+import net.runelite.client.chat.ChatMessageBuilder;
+import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.game.ItemStack;
+import net.runelite.client.game.SkillIconManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.LinkBrowser;
+import net.runelite.client.util.Text;
+import net.runelite.http.api.loottracker.LootRecordType;
 
 /**
  * ScapePath — account progression companion/integration for RuneLite.
  *
  * <p>The plugin reads identity, skills, quests, diaries, combat achievements, inventory,
  * equipment, interface-gated bank, and derived wealth from the live client. It remains
- * passive and read-only — no gameplay automation, no input. The side panel is a lightweight
- * connection/status surface, not a data dashboard; the collected state is synchronized to
+ * passive and read-only — no gameplay automation, no input. The side panel holds the
+ * connection controls and the player's ScapePath duel and competitions; the collected state is synchronized to
  * the ScapePath website (the reasoning layer) rather than mirrored in RuneLite. When the
  * user explicitly connects their ScapePath account (entering a one-time code), the
  * normalized snapshot is synced over HTTPS via {@link ConnectionManager}; nothing is
- * transmitted otherwise, and only the user's own account state is ever sent.</p>
+ * transmitted otherwise. Big drops are posted only when the separate "Post big drops"
+ * setting is on.</p>
  *
  * <p>Responsibilities kept here are lifecycle and orchestration only: registering
  * collectors, subscribing to RuneLite events, and driving snapshot rebuilds on the
@@ -76,8 +94,7 @@ import net.runelite.client.util.ImageUtil;
 @Slf4j
 @PluginDescriptor(
 	name = "ScapePath",
-	description = "Read-only OSRS account progression companion; optionally syncs your own "
-		+ "account state to ScapePath over HTTPS after you connect with a one-time code",
+	description = "Track XP, connect with friends & compete in OSRS with ScapePath!",
 	tags = {"account", "progression", "skills", "quests", "diary", "bank", "scapepath"}
 )
 public class ScapePathPlugin extends Plugin
@@ -134,6 +151,18 @@ public class ScapePathPlugin extends Plugin
 	private GameStateAccessor game;
 
 	@Inject
+	private DropReporter dropReporter;
+
+	@Inject
+	private UpdatesService updatesService;
+
+	@Inject
+	private ChatMessageManager chatMessageManager;
+
+	@Inject
+	private SkillIconManager skillIconManager;
+
+	@Inject
 	private ClientThread clientThread;
 
 	@Inject
@@ -165,6 +194,8 @@ public class ScapePathPlugin extends Plugin
 		connectionManager.setStateListener(this::onConnectionStateChanged);
 		connectionManager.setSnapshotSupplier(snapshotService::getLatest);
 
+		dropReporter.setSink(connectionManager::sendDrop);
+
 		// Register collectors. Order is irrelevant; each owns one section.
 		collectorRegistry.register(identityCollector);
 		collectorRegistry.register(skillsCollector);
@@ -177,13 +208,16 @@ public class ScapePathPlugin extends Plugin
 		collectorRegistry.register(collectionLogCollector);
 		collectorRegistry.register(combatAchievementCollector);
 
-		// Side panel: lightweight status + connection controls.
+		// Side panel: connection controls, then duel and competition standings.
 		panel = new ScapePathPanel();
 		panel.setConnectionHandlers(
 			connectionManager::link,
 			connectionManager::syncNow,
 			connectionManager::disconnect);
-		snapshotService.setListener(panel::update);
+		panel.setStandingsHelpers(this::skillIcon, LinkBrowser::browse);
+		final ScapePathPanel p = panel;
+		snapshotService.setListener(snapshot -> p.update(snapshot, !game.isTemporaryWorld()));
+		updatesService.start(connectionManager::fetchUpdates, p::updateStandings, this::showInChat);
 
 		navButton = NavigationButton.builder()
 			.tooltip("ScapePath")
@@ -209,6 +243,7 @@ public class ScapePathPlugin extends Plugin
 			navButton = null;
 		}
 		snapshotService.setListener(null);
+		updatesService.stop();
 		panel = null;
 
 		// Detach listeners only. Do NOT disconnect: stopping the plugin (or closing the
@@ -216,6 +251,8 @@ public class ScapePathPlugin extends Plugin
 		// connection survives restarts.
 		connectionManager.setStateListener(null);
 		connectionManager.setSnapshotSupplier(null);
+		dropReporter.setSink(null);
+		dropReporter.reset();
 		bankTracker.reset();
 		snapshotDirty = false;
 		log.debug("ScapePath stopped");
@@ -229,6 +266,7 @@ public class ScapePathPlugin extends Plugin
 			// Logged out: clear the cached bank so one account's bank is never shown for
 			// another. It reverts to "never synced" until reopened.
 			bankTracker.reset();
+			dropReporter.reset();
 		}
 
 		// Login (and other transitions) invalidate the snapshot.
@@ -278,6 +316,27 @@ public class ScapePathPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onLootReceived(LootReceived event)
+	{
+		final Map<Integer, Integer> items = new LinkedHashMap<>();
+		for (ItemStack i : event.getItems())
+		{
+			items.merge(game.canonicalItemId(i.getId()), i.getQuantity(), Integer::sum);
+		}
+		dropReporter.onLoot(event.getName(), event.getType() == LootRecordType.PLAYER, items);
+	}
+
+	@Subscribe
+	public void onChatMessage(ChatMessage event)
+	{
+		// The game's own messages only: what other players say is never read.
+		if (event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM)
+		{
+			dropReporter.onGameMessage(Text.removeTags(event.getMessage()));
+		}
+	}
+
+	@Subscribe
 	public void onStatChanged(StatChanged event)
 	{
 		// A skill changed; mark dirty and let onGameTick coalesce the rebuild.
@@ -307,6 +366,12 @@ public class ScapePathPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick event)
 	{
+		// Before any rebuild, so one character's standings are never shown with another's XP.
+		if (game.isLoggedIn())
+		{
+			updatesService.onTick(game.getAccountHash());
+		}
+
 		// Event handlers run on the client thread, so reading here is safe. This
 		// coalesces bursts (e.g. the ~23 StatChanged events fired at login) into one
 		// rebuild per tick at most, avoiding any aggressive polling loop.
@@ -327,10 +392,37 @@ public class ScapePathPlugin extends Plugin
 		clientThread.invoke(snapshotService::rebuild);
 	}
 
+	/** One line in the chatbox that only this player sees. */
+	private void showInChat(String message)
+	{
+		chatMessageManager.queue(QueuedMessage.builder()
+			.type(ChatMessageType.CONSOLE)
+			.runeLiteFormattedMessage(new ChatMessageBuilder()
+				.append(ChatColorType.HIGHLIGHT)
+				.append("[ScapePath] ")
+				.append(ChatColorType.NORMAL)
+				.append(message)
+				.build())
+			.build());
+	}
+
+	private BufferedImage skillIcon(String name)
+	{
+		for (Skill skill : Skill.values())
+		{
+			if (skill.getName().equalsIgnoreCase(name))
+			{
+				return skillIconManager.getSkillImage(skill, true);
+			}
+		}
+		return null;
+	}
+
 	/** Reflect connection state into the read-only config status + the side panel. */
 	private void onConnectionStateChanged(ConnectionState state)
 	{
 		configManager.setConfiguration(ScapePath.CONFIG_GROUP, "connectionStatus", state.getDisplayText());
+		updatesService.onConnection(connectionManager.isConnected(), connectionManager.getLastSyncAt());
 		final ScapePathPanel p = panel;
 		if (p != null)
 		{
@@ -341,8 +433,8 @@ public class ScapePathPlugin extends Plugin
 
 	private static BufferedImage createIcon()
 	{
-		// The canonical ScapePath graph/progression icon (same artwork as the Plugin Hub
-		// listing icon.png), packaged as a classpath resource. RuneLite scales it to the
+		// The ScapePath website's logo (same artwork as the Plugin Hub listing icon.png),
+		// packaged as a classpath resource. RuneLite scales it to the
 		// sidebar navigation size.
 		return ImageUtil.loadImageResource(ScapePathPlugin.class, "/com/scapepath/plugin/icon.png");
 	}

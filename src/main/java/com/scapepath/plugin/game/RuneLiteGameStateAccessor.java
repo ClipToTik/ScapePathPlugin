@@ -7,6 +7,7 @@ package com.scapepath.plugin.game;
 import com.scapepath.plugin.snapshot.data.ItemSnapshot;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -18,6 +19,7 @@ import net.runelite.api.Player;
 import net.runelite.api.Quest;
 import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
+import net.runelite.api.WorldType;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.game.ItemManager;
 
@@ -130,6 +132,24 @@ public class RuneLiteGameStateAccessor implements GameStateAccessor
 	public long getItemPrice(int itemId)
 	{
 		return itemManager.getItemPrice(itemId);
+	}
+
+	@Override
+	public int canonicalItemId(int itemId)
+	{
+		return itemManager.canonicalize(itemId);
+	}
+
+	@Override
+	public boolean isTemporaryWorld()
+	{
+		final EnumSet<WorldType> types = client.getWorldType();
+		return types.contains(WorldType.SEASONAL)
+			|| types.contains(WorldType.DEADMAN)
+			|| types.contains(WorldType.BETA_WORLD)
+			|| types.contains(WorldType.NOSAVE_MODE)
+			|| types.contains(WorldType.TOURNAMENT_WORLD)
+			|| types.contains(WorldType.QUEST_SPEEDRUNNING);
 	}
 
 	@Override

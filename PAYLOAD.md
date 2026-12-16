@@ -169,6 +169,34 @@ coins + estimated value + freshness + timestamp + source · GP on hand, bank GP,
 bank value · plugin version, schema version, snapshot timestamp, per-section
 freshness/collectedAt.
 
+### Drops (only with "Post big drops" on)
+
+A second setting, off by default. When it is on and you are connected, the plugin sends one
+small report to `POST /api/runelite/drop` for loot worth 400K or more by RuneLite's local
+prices, a new pet, or a new collection log slot:
+
+```json
+{"schemaVersion":1,"accountHash":"42","kind":"loot","source":"General Graardor",
+ "killCount":1204,"items":[{"id":11834,"quantity":1}]}
+```
+
+- `kind` is `loot`, `pet` or `collection`. A pet or log slot has `itemName` instead of `items`.
+- The website works out names and values itself and posts drops over your minimum (500K or
+  more) to your ScapePath feed, where the people you chose can see them.
+- For a PvP kill the report says `"pvp":true` and never includes the other player's name.
+- Nothing is sent on Leagues, Deadman, beta, tournament or speedrunning worlds.
+- Kill counts, log slots and pets are read from the game's own messages. Chat from players
+  is never read or sent.
+
+### Duel and competition standings
+
+While sync is on, you are connected and logged in, the plugin asks
+`POST /api/runelite/updates` for your own duel, competitions and news, at most every few
+minutes and after a sync. It sends only `{"accountHash":"42"}` with the device token, so the
+website knows which of your linked characters to answer for. Nothing on the website changes.
+The answer is shown in the side panel and as one chat message that only you can see. The ids
+of news already shown are kept in RuneLite's settings on your computer so it is not repeated.
+
 ## DATA WE NEVER SEND
 
 RuneScape password · Google password · RuneLite credentials · session cookies · Jagex

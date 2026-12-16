@@ -80,6 +80,26 @@ public class GatedScapePathTransport implements ScapePathTransport
 	}
 
 	@Override
+	public void drop(String deviceToken, String dropJson)
+	{
+		if (blocked())
+		{
+			return;
+		}
+		delegate.drop(deviceToken, dropJson);
+	}
+
+	@Override
+	public UpdatesOutcome updates(String deviceToken, long accountHash)
+	{
+		if (blocked())
+		{
+			return UpdatesOutcome.of(UpdatesOutcome.Kind.UNAVAILABLE);
+		}
+		return delegate.updates(deviceToken, accountHash);
+	}
+
+	@Override
 	public void disconnect(String deviceToken)
 	{
 		if (blocked())
