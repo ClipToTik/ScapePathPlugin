@@ -94,7 +94,8 @@ import net.runelite.http.api.loottracker.LootRecordType;
 @Slf4j
 @PluginDescriptor(
 	name = "ScapePath",
-	description = "Track XP, connect with friends & compete in OSRS with ScapePath!",
+	description = "Read-only OSRS account progression companion; optionally syncs your own "
+		+ "account state, shows your ScapePath duels and competitions, and posts your big drops, over HTTPS after you connect with a one-time code",
 	tags = {"account", "progression", "skills", "quests", "diary", "bank", "scapepath"}
 )
 public class ScapePathPlugin extends Plugin
