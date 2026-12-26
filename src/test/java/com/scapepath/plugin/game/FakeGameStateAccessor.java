@@ -120,6 +120,12 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	}
 
 	@Override
+	public boolean isInGame()
+	{
+		return loggedIn;
+	}
+
+	@Override
 	public long getAccountHash()
 	{
 		return accountHash;

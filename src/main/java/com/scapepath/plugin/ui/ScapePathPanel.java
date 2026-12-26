@@ -4,6 +4,7 @@
  */
 package com.scapepath.plugin.ui;
 
+import com.scapepath.plugin.ScapePath;
 import com.scapepath.plugin.connection.ConnectionState;
 import com.scapepath.plugin.snapshot.AccountSnapshot;
 import com.scapepath.plugin.snapshot.CollectedSection;
@@ -11,6 +12,7 @@ import com.scapepath.plugin.snapshot.SnapshotSectionType;
 import com.scapepath.plugin.snapshot.data.IdentityData;
 import com.scapepath.plugin.snapshot.data.SkillData;
 import com.scapepath.plugin.snapshot.data.SkillsData;
+import com.scapepath.plugin.updates.PluginUpdates;
 import com.scapepath.plugin.updates.UpdatesView;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -18,7 +20,6 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
-import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -30,19 +31,19 @@ import java.util.Map;
 import java.util.Objects;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.ImageUtil;
 
 /**
- * ScapePath side panel: the connection and sync controls, then the player's duel and
- * competitions, then what is shared.
+ * ScapePath side panel: the connection and sync controls, the first things to do, the
+ * player's flips, duel and competitions, then what is shared.
  *
  * <p>The rich account state (skills, quests, diaries, combat achievements, bank, …) is
  * synchronized to the ScapePath website and deliberately not mirrored here.</p>
@@ -73,6 +74,9 @@ public class ScapePathPanel extends PluginPanel
 		"By connecting, you authorize ScapePath to receive this information from this plugin. "
 			+ "You can disconnect at any time.";
 
+	private static final String FLIPS_NEED_PRO =
+		"Track my flips needs ScapePath Pro, so no offers were saved. The plugin checks again after an hour.";
+
 	/** Account state that may be transmitted, listed in the "Data shared" disclosure. */
 	private static final String[] SHARED_ITEMS = {
 		"Skills and XP",
@@ -84,6 +88,7 @@ public class ScapePathPanel extends PluginPanel
 		"Bank contents",
 		"Wealth information",
 		"RSN / account metadata required for account association",
+		"Your Grand Exchange offers, only while \"Track my flips\" is on",
 	};
 
 	/** Categories that are never transmitted, listed in the "Data shared" disclosure. */
@@ -103,7 +108,8 @@ public class ScapePathPanel extends PluginPanel
 	};
 
 	/** Swing draws a CSS px about 1.3 wide, so this fills the panel without being cut off. */
-	private static final int NOTE_WIDTH = 160;
+	private static final int NOTE_WIDTH = 140;
+	private static final int STEP_WIDTH = 118;
 
 	/** How often "2 minutes ago" and "Ends in 3h" are redrawn while the panel is on screen. */
 	private static final int CLOCK_MILLIS = 30_000;
@@ -115,6 +121,13 @@ public class ScapePathPanel extends PluginPanel
 
 	/** Duel and competitions; shown only while connected. */
 	private final StandingsView standings = new StandingsView();
+	private final FlipsView flips = new FlipsView();
+	private final GettingStartedView started = new GettingStartedView();
+	/** Where to go on the website from here. */
+	private final JPanel explore = Ui.column();
+	/** One field for good, so redrawing the panel never loses a half-typed code. */
+	private final JTextField codeField = new JTextField();
+	private java.util.function.Consumer<String> browser = url -> { };
 
 	private final Timer clock = new Timer(CLOCK_MILLIS, e -> refreshTimes());
 
@@ -130,6 +143,11 @@ public class ScapePathPanel extends PluginPanel
 	private boolean connLinked;
 	private Instant connLastSync;
 	private String connError;
+	private boolean flipsNeedPro;
+	private boolean flipsTracked;
+	private boolean syncEnabled;
+	private boolean dropsPosted;
+	private PluginUpdates.Flips latestFlips;
 
 	public ScapePathPanel()
 	{
@@ -137,20 +155,36 @@ public class ScapePathPanel extends PluginPanel
 		// height. Do NOT override the layout/border it sets up.
 		super(true);
 
-		add(heading("ScapePath"));
-		add(separator());
+		final JPanel all = Ui.column();
+		all.add(header());
 
 		connectionPanel.setLayout(new BoxLayout(connectionPanel, BoxLayout.Y_AXIS));
 		connectionPanel.setOpaque(false);
-		add(connectionPanel);
-		add(standings);
+		connectionPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		codeField.setMaximumSize(new Dimension(Integer.MAX_VALUE, codeField.getPreferredSize().height + 4));
+		codeField.setAlignmentX(Component.LEFT_ALIGNMENT);
+		codeField.setToolTipText("Paste your one-time ScapePath connection code — not a password or login");
+		// Enter in the field connects, same as the button.
+		codeField.addActionListener(e -> connectHandler.accept(codeField.getText()));
+		explore.add(Ui.section("On the website"));
+		link("What to do next", "Picked for your account", "/dashboard");
+		link("Goals", "Plan your next one", "/planner");
+		link("GE flipping", "What to buy and sell", "/flipping");
+		link("Friends and drops", "See what they're up to", "/feed");
+		all.add(connectionPanel);
+		all.add(started);
+		all.add(flips);
+		all.add(standings);
+		all.add(explore);
 
 		// What is and is not shared. Last, so the controls and standings stay above it.
 		final JPanel disclosure = new JPanel();
 		disclosure.setLayout(new BoxLayout(disclosure, BoxLayout.Y_AXIS));
 		disclosure.setOpaque(false);
+		disclosure.setAlignmentX(Component.LEFT_ALIGNMENT);
 		addDataDisclosure(disclosure);
-		add(disclosure);
+		all.add(disclosure);
+		add(all);
 
 		rebuildConnection();
 	}
@@ -173,7 +207,6 @@ public class ScapePathPanel extends PluginPanel
 
 	private void refreshTimes()
 	{
-		// Never while disconnected: rebuilding would wipe a half-typed code.
 		if (connLinked)
 		{
 			rebuildConnection();
@@ -181,10 +214,13 @@ public class ScapePathPanel extends PluginPanel
 		}
 	}
 
-	/** Where competition icons come from and where clicks on a card go. */
-	public void setStandingsHelpers(java.util.function.Function<String, BufferedImage> skillIcons,
-		java.util.function.Consumer<String> browser)
+	/** Where the pictures come from and where clicks go. */
+	public void setHelpers(java.util.function.Function<String, BufferedImage> skillIcons,
+		java.util.function.BiConsumer<Integer, JLabel> itemIcons, java.util.function.Consumer<String> browser)
 	{
+		this.browser = browser;
+		flips.setHelpers(itemIcons, browser);
+		started.setBrowser(browser);
 		standings.setSkillIcons(skillIcons);
 		standings.setBrowser(browser);
 	}
@@ -192,7 +228,43 @@ public class ScapePathPanel extends PluginPanel
 	/** Show new standings. Safe to call from any thread. */
 	public void updateStandings(UpdatesView view)
 	{
-		SwingUtilities.invokeLater(() -> standings.setView(view));
+		SwingUtilities.invokeLater(() ->
+		{
+			standings.setView(view);
+			final PluginUpdates u = view.getUpdates();
+			// Off means off, even while the website still remembers the last offers.
+			this.latestFlips = u == null ? null : u.getFlips();
+			showFlips();
+			if (u != null)
+			{
+				started.setEntered(u.getCompetitions().stream().anyMatch(c -> c.getYou() != null || c.getEnteredAs() != null));
+			}
+		});
+	}
+
+	private void showFlips()
+	{
+		flips.setFlips(connLinked && flipsTracked && !flipsNeedPro ? latestFlips : null);
+	}
+
+	/** The switches in the ScapePath settings, for the first-time steps. Safe to call from any thread. */
+	public void updateSettings(boolean sync, boolean drops, boolean trackFlips)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			this.syncEnabled = sync;
+			this.flipsTracked = trackFlips;
+			started.setSettings(drops, trackFlips && !flipsNeedPro);
+			this.dropsPosted = drops;
+			showFlips();
+			rebuildConnection();
+		});
+	}
+
+	/** Whether the first-time steps are over, and who remembers it. Call before the panel is shown. */
+	public void setGettingStarted(boolean finished, Runnable onFinished)
+	{
+		started.setFinished(finished, onFinished);
 	}
 
 	/** Wire the connection controls to the ConnectionManager (via the plugin). */
@@ -212,6 +284,19 @@ public class ScapePathPanel extends PluginPanel
 			this.connLinked = linked;
 			this.connLastSync = lastSync;
 			this.connError = error;
+			started.setSynced(lastSync != null);
+			showFlips();
+			rebuildConnection();
+		});
+	}
+
+	/** Say, or stop saying, that "Track my flips" needs Pro. Safe to call from any thread. */
+	public void updateFlipsNeedPro(boolean needed)
+	{
+		SwingUtilities.invokeLater(() -> {
+			this.flipsNeedPro = needed;
+			started.setSettings(dropsPosted, flipsTracked && !needed);
+			showFlips();
 			rebuildConnection();
 		});
 	}
@@ -220,103 +305,111 @@ public class ScapePathPanel extends PluginPanel
 	{
 		connectionPanel.removeAll();
 		standings.setVisible(connLinked);
-
+		explore.setVisible(connLinked);
+		// The first-time steps start once there is a connection.
+		started.setShown(connLinked);
 		if (connLinked)
 		{
-			final JLabel connected = new JLabel("✓  Connected");
-			connected.setFont(connected.getFont().deriveFont(Font.BOLD));
-			connected.setForeground(CONNECTED_GREEN);
-			connected.setAlignmentX(Component.LEFT_ALIGNMENT);
-			connectionPanel.add(connected);
-			connectionPanel.add(spacer(2));
-
-			final String rsn = currentRsn();
-			if (rsn != null)
-			{
-				connectionPanel.add(kv("Account", rsn));
-			}
-			connectionPanel.add(kv("Sync", syncStatusText()));
-
-			final JButton syncButton = new JButton("Sync now");
-			syncButton.addActionListener(e -> syncHandler.run());
-			final JButton disconnectButton = new JButton("Disconnect");
-			disconnectButton.addActionListener(e -> disconnectHandler.run());
-			final JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
-			buttons.setOpaque(false);
-			buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
-			buttons.add(syncButton);
-			buttons.add(disconnectButton);
-			buttons.setMaximumSize(new Dimension(Integer.MAX_VALUE, syncButton.getPreferredSize().height));
-			connectionPanel.add(spacer(6));
-			connectionPanel.add(buttons);
+			connectionPanel.add(connectedCard());
 		}
 		else
 		{
-			// Disconnected view: a professional third-party disclosure followed by a
-			// numbered, unambiguous path for a first-time user.
-			final JLabel title = new JLabel("Connect ScapePath");
-			title.setFont(title.getFont().deriveFont(Font.BOLD));
-			title.setForeground(ColorScheme.BRAND_ORANGE);
-			title.setAlignmentX(Component.LEFT_ALIGNMENT);
-			connectionPanel.add(title);
-			connectionPanel.add(spacer(4));
-
-			// Core disclosure (verbatim). Each paragraph is rendered through note(), which
-			// HTML-wraps to the fixed panel width, so nothing overflows horizontally and the
-			// user never has to resize the client.
-			connectionPanel.add(note(DISCLOSURE_1));
-			connectionPanel.add(spacer(4));
-			connectionPanel.add(note(DISCLOSURE_2));
-			connectionPanel.add(spacer(4));
-			connectionPanel.add(note(DISCLOSURE_3));
-			connectionPanel.add(spacer(4));
-			connectionPanel.add(note(DISCLOSURE_4));
-
-			connectionPanel.add(spacer(8));
-			connectionPanel.add(note("1. Get your one-time code at scapepath.com/runelite."));
-			connectionPanel.add(note("2. Turn on \"Enable account data sync\" in the ScapePath settings here in RuneLite."));
-			connectionPanel.add(note("3. Log in to your character and enter the code below."));
-
-			connectionPanel.add(spacer(4));
-			final JLabel codeLabel = mutedLabel("Code (one-time connection code):");
-			codeLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-			connectionPanel.add(codeLabel);
-
-			final JTextField codeField = new JTextField();
-			codeField.setMaximumSize(new Dimension(Integer.MAX_VALUE, codeField.getPreferredSize().height + 4));
-			codeField.setAlignmentX(Component.LEFT_ALIGNMENT);
-			codeField.setToolTipText("Paste your one-time ScapePath connection code — not a password or login");
-			// Enter in the field connects, same as the button.
-			codeField.addActionListener(e -> connectHandler.accept(codeField.getText()));
-			connectionPanel.add(spacer(2));
-			connectionPanel.add(codeField);
-
-			final JButton connectButton = new JButton("Connect");
-			connectButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-			connectButton.addActionListener(e -> connectHandler.accept(codeField.getText()));
-			connectionPanel.add(spacer(2));
-			connectionPanel.add(connectButton);
-
-			// While a link attempt is in flight, show progress inline.
-			if (connState == ConnectionState.CONNECTING)
-			{
-				connectionPanel.add(spacer(4));
-				connectionPanel.add(note("Connecting…"));
-			}
+			welcome();
 		}
-
-		if (connError != null && !connError.isEmpty())
-		{
-			final JLabel err = new JLabel("<html><body style='width:"
-				+ NOTE_WIDTH + "px'>" + escapeHtml(connError) + "</body></html>");
-			err.setForeground(ERROR_RED);
-			err.setAlignmentX(Component.LEFT_ALIGNMENT);
-			connectionPanel.add(spacer(4));
-			connectionPanel.add(err);
-		}
-
 		connectionPanel.revalidate();
 		connectionPanel.repaint();
+	}
+
+	private JPanel connectedCard()
+	{
+		final JPanel card = Ui.card(null);
+		final String rsn = currentRsn();
+		final JPanel text = Ui.column();
+		text.add(Ui.bold(rsn == null ? "Connected" : rsn, Color.WHITE));
+		text.add(Ui.line(rsn == null ? syncStatusText() : "Connected", CONNECTED_GREEN));
+		if (rsn != null)
+		{
+			text.add(Ui.line(syncStatusText(), Ui.MUTED));
+		}
+		card.add(Ui.beside(text, Ui.dot(connState == ConnectionState.OFFLINE ? ERROR_RED : CONNECTED_GREEN)));
+		card.add(Ui.gap(7));
+		card.add(Ui.primary("Sync now", () -> syncHandler.run()));
+		card.add(Ui.gap(4));
+		card.add(Ui.plain("Disconnect", () -> disconnectHandler.run()));
+		if (flipsNeedPro)
+		{
+			card.add(Ui.gap(6));
+			card.add(Ui.wrapped(FLIPS_NEED_PRO, Ui.GOLD, Ui.TEXT));
+		}
+		error(card);
+		return card;
+	}
+
+	/** What a first-time player sees: what it does, what it shares, then how to connect. */
+	private void welcome()
+	{
+		final JPanel hello = Ui.card(null);
+		hello.add(Ui.wrapped("Always know what to do next.", Color.WHITE, Ui.TEXT));
+		hello.add(Ui.gap(6));
+		for (String s : new String[]{"Goals picked for your account", "Weekly duels and competitions", "A sell price for every flip (Pro)"})
+		{
+			hello.add(Ui.beside(Ui.wrapped(s, Ui.MUTED, Ui.TEXT_BY_DOT), Ui.dot(Ui.GOLD)));
+			hello.add(Ui.gap(3));
+		}
+		connectionPanel.add(hello);
+
+		connectionPanel.add(Ui.section("Before you connect"));
+		final JPanel about = Ui.card(null);
+		// Core disclosure (verbatim), always shown above the Connect button.
+		about.add(note(DISCLOSURE_1));
+		about.add(Ui.gap(5));
+		about.add(note(DISCLOSURE_2));
+		about.add(Ui.gap(5));
+		about.add(note(DISCLOSURE_3));
+		about.add(Ui.gap(5));
+		about.add(note(DISCLOSURE_4));
+		connectionPanel.add(about);
+
+		connectionPanel.add(Ui.section("Connect in 3 steps"));
+		final JPanel steps = Ui.card(null);
+		steps.add(Ui.beside(note("Turn on \"Enable account data sync\" in the ScapePath settings here in RuneLite.", STEP_WIDTH), Ui.tick(syncEnabled)));
+		steps.add(Ui.gap(7));
+		steps.add(Ui.beside(note("Get a one-time code at scapepath.com/runelite.", STEP_WIDTH), Ui.tick(false)));
+		steps.add(Ui.gap(4));
+		steps.add(Ui.plain("Get my code", () -> browser.accept(ScapePath.API_BASE_URL + "/runelite")));
+		steps.add(Ui.gap(7));
+		steps.add(Ui.beside(note("Log in to your character and enter the code here.", STEP_WIDTH), Ui.tick(false)));
+		steps.add(Ui.gap(4));
+		steps.add(codeField);
+		steps.add(Ui.gap(5));
+		final boolean connecting = connState == ConnectionState.CONNECTING;
+		final JButton connect = Ui.primary(connecting ? "Connecting…" : "Connect", () -> connectHandler.accept(codeField.getText()));
+		connect.setEnabled(!connecting);
+		steps.add(connect);
+		error(steps);
+		connectionPanel.add(steps);
+	}
+
+	private void error(JPanel card)
+	{
+		if (connError != null && !connError.isEmpty())
+		{
+			card.add(Ui.gap(6));
+			card.add(Ui.wrapped(connError, Ui.BAD, Ui.TEXT));
+		}
+	}
+
+	private void link(String title, String about, String path)
+	{
+		final JPanel card = Ui.card(() -> browser.accept(ScapePath.API_BASE_URL + path));
+		final JPanel text = Ui.column();
+		text.add(Ui.bold(title, Color.WHITE));
+		text.add(Ui.line(about, Ui.MUTED));
+		final JPanel row = Ui.beside(text, null);
+		row.add(Ui.chevron(), BorderLayout.EAST);
+		card.add(row);
+		explore.add(card);
+		explore.add(Ui.gap(5));
 	}
 
 	/**
@@ -333,7 +426,7 @@ public class ScapePathPanel extends PluginPanel
 		{
 			return "Temporarily unavailable";
 		}
-		return connLastSync == null ? "Waiting for first sync" : relativeTime(connLastSync);
+		return connLastSync == null ? "Waiting for first sync" : "Synced " + relativeTime(connLastSync);
 	}
 
 	/**
@@ -345,24 +438,24 @@ public class ScapePathPanel extends PluginPanel
 	{
 		final JPanel c = collapsibleInto(parent, "Data shared with ScapePath", true);
 		c.add(note("Only the local player's own account state is synchronized."));
-		c.add(spacer(4));
+		c.add(Ui.gap(4));
 		c.add(mutedBold("Potentially transmitted:"));
 		for (String s : SHARED_ITEMS)
 		{
 			c.add(note("• " + s));
 		}
-		c.add(spacer(4));
+		c.add(Ui.gap(4));
 		c.add(mutedBold("Not transmitted:"));
 		for (String s : NOT_SHARED_ITEMS)
 		{
 			c.add(note("• " + s));
 		}
-		c.add(spacer(4));
+		c.add(Ui.gap(4));
 		c.add(note("Bank information follows the plugin's freshness rules: it is included "
 			+ "only after you open your bank, cached bank data is marked stale, and it is "
 			+ "never fabricated when unavailable."));
-		c.add(spacer(4));
-		c.add(note("To show your duel and competitions, the plugin asks ScapePath for them every "
+		c.add(Ui.gap(4));
+		c.add(note("To show your duel, competitions and flips, the plugin asks ScapePath for them every "
 			+ "few minutes while you are logged in, sending only your account's ID."));
 	}
 
@@ -382,7 +475,7 @@ public class ScapePathPanel extends PluginPanel
 
 		final JLabel header = new JLabel(arrow(!startCollapsed) + title);
 		header.setFont(header.getFont().deriveFont(Font.BOLD));
-		header.setForeground(ColorScheme.BRAND_ORANGE);
+		header.setForeground(Ui.GOLD);
 		header.setAlignmentX(Component.LEFT_ALIGNMENT);
 		header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 		header.setBorder(BorderFactory.createEmptyBorder(10, 0, 3, 0));
@@ -448,8 +541,7 @@ public class ScapePathPanel extends PluginPanel
 			final String before = currentRsn();
 			this.lastSnapshot = snapshot;
 			standings.setXp(countXp ? xpBySkill(snapshot) : Collections.emptyMap());
-			// Only the connected view shows the name, and rebuilding the other would wipe a
-			// half-typed code.
+			// Only the connected view shows the name.
 			if (connLinked && !Objects.equals(before, currentRsn()))
 			{
 				rebuildConnection();
@@ -500,46 +592,17 @@ public class ScapePathPanel extends PluginPanel
 
 	// --- Small UI building blocks -----------------------------------------------------
 
-	/** Top-level panel heading in the brand colour. */
-	private static JLabel heading(String text)
+	private static JPanel header()
 	{
-		final JLabel label = new JLabel(text);
-		label.setFont(label.getFont().deriveFont(Font.BOLD, 16f));
-		label.setForeground(StandingsView.GOLD);
-		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		return label;
-	}
-
-	/** A thin horizontal divider. */
-	private static Component separator()
-	{
-		final JPanel line = new JPanel();
-		line.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
-		line.setMinimumSize(new Dimension(0, 1));
-		line.setPreferredSize(new Dimension(PluginPanel.PANEL_WIDTH, 1));
-		return line;
-	}
-
-	/** A key (left) / value (right) row that fits the fixed panel width. */
-	private static Component kv(String key, String value)
-	{
-		final JPanel row = new JPanel(new BorderLayout(6, 0));
-		row.setOpaque(false);
-		row.setAlignmentX(Component.LEFT_ALIGNMENT);
-		final JLabel k = mutedLabel(key);
-		final JLabel v = new JLabel(value, SwingConstants.RIGHT);
-		row.add(k, BorderLayout.WEST);
-		row.add(v, BorderLayout.CENTER);
-		// Never let a row demand more than one line of height from BoxLayout.
-		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, v.getPreferredSize().height + 2));
+		final JPanel text = Ui.column();
+		final JLabel name = Ui.bold("ScapePath", Ui.GOLD);
+		name.setFont(name.getFont().deriveFont(Font.BOLD, 20f));
+		text.add(name);
+		text.add(Ui.line("Your OSRS companion", Ui.MUTED));
+		final BufferedImage logo = ImageUtil.loadImageResource(ScapePathPanel.class, "/com/scapepath/plugin/icon.png");
+		final JPanel row = Ui.beside(text, new JLabel(new ImageIcon(ImageUtil.resizeImage(logo, 34, 34, true))));
+		row.setBorder(BorderFactory.createEmptyBorder(2, 2, 9, 0));
 		return row;
-	}
-
-	private static JLabel mutedLabel(String text)
-	{
-		final JLabel label = new JLabel(text);
-		label.setForeground(Color.LIGHT_GRAY);
-		return label;
 	}
 
 	/** A bold, muted sub-heading used inside the data-disclosure block. */
@@ -554,19 +617,19 @@ public class ScapePathPanel extends PluginPanel
 
 	private static Component note(String text)
 	{
+		return note(text, NOTE_WIDTH);
+	}
+
+	private static Component note(String text, int width)
+	{
 		// HTML-wrap so long notes wrap to the fixed panel width instead of being clipped or
 		// forcing horizontal overflow. See NOTE_WIDTH.
 		final JLabel label = new JLabel(
-			"<html><body style='width:" + NOTE_WIDTH + "px'>"
+			"<html><body style='width:" + width + "px'>"
 				+ escapeHtml(text) + "</body></html>");
 		label.setForeground(Color.LIGHT_GRAY);
 		label.setAlignmentX(Component.LEFT_ALIGNMENT);
 		label.setMaximumSize(new Dimension(Integer.MAX_VALUE, label.getPreferredSize().height));
 		return label;
-	}
-
-	private static Component spacer(int height)
-	{
-		return javax.swing.Box.createVerticalStrut(height);
 	}
 }

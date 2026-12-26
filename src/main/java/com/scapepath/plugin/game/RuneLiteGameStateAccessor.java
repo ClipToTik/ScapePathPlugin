@@ -50,6 +50,12 @@ public class RuneLiteGameStateAccessor implements GameStateAccessor
 	}
 
 	@Override
+	public boolean isInGame()
+	{
+		return client.getGameState() == GameState.LOGGED_IN;
+	}
+
+	@Override
 	public long getAccountHash()
 	{
 		return client.getAccountHash();

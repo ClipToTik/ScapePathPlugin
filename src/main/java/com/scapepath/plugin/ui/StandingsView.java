@@ -11,37 +11,23 @@ import com.scapepath.plugin.updates.PluginUpdates.Duel;
 import com.scapepath.plugin.updates.PluginUpdates.Entry;
 import com.scapepath.plugin.updates.PluginUpdates.Phase;
 import com.scapepath.plugin.updates.UpdatesView;
-import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.Component;
-import java.awt.Cursor;
-import java.awt.Dimension;
-import java.awt.Font;
-import java.awt.Graphics;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import javax.annotation.Nullable;
-import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
-import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
-import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 
 /**
@@ -51,13 +37,6 @@ import net.runelite.client.ui.FontManager;
  */
 class StandingsView extends JPanel
 {
-	/** The website's gold, and its green and red. */
-	static final Color GOLD = new Color(0xE0, 0xB0, 0x32);
-	private static final Color AHEAD = new Color(0x4A, 0xDE, 0x80);
-	private static final Color BEHIND = new Color(0xF8, 0x71, 0x71);
-	private static final Color MUTED = Color.LIGHT_GRAY;
-	private static final Color CARD = ColorScheme.DARKER_GRAY_COLOR;
-
 	private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
 
 	private UpdatesView view = UpdatesView.of(UpdatesView.Status.WAITING_FOR_LOGIN);
@@ -73,6 +52,7 @@ class StandingsView extends JPanel
 	{
 		setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
 		setOpaque(false);
+		setAlignmentX(LEFT_ALIGNMENT);
 		rebuild();
 	}
 
@@ -124,8 +104,7 @@ class StandingsView extends JPanel
 				message("Turn on \"Enable account data sync\" in the ScapePath settings to see your duel and competitions.");
 				break;
 			case NOT_LINKED:
-				message("This character isn't linked to your ScapePath account yet. To link it, disconnect, "
-					+ "then get a code for it at scapepath.com/runelite.");
+				message("This character isn't on your ScapePath account yet. Press Sync now to add it.");
 				break;
 			case UNAVAILABLE:
 				message("ScapePath can't show your duel and competitions right now. Trying again in a few minutes.");
@@ -141,47 +120,49 @@ class StandingsView extends JPanel
 
 	private void message(String text)
 	{
-		final JPanel card = card(null);
-		card.add(wrapped(text, MUTED));
+		add(Ui.section("Duel and competitions"));
+		final JPanel card = Ui.card(null);
+		card.add(Ui.wrapped(text, Ui.MUTED, Ui.TEXT));
 		add(card);
 	}
 
 	private void cards(PluginUpdates u)
 	{
+		add(Ui.section("This week's duel"));
 		if (u.getDuel() != null)
 		{
-			add(title("This week's duel"));
 			add(duel(u.getDuel()));
 		}
 		else
 		{
-			add(title("Duel"));
-			final JPanel card = card("/events");
-			card.add(wrapped("No duel this week. New rivals are picked every Monday.", MUTED));
+			final JPanel card = Ui.card(open("/events"));
+			card.add(Ui.wrapped("No duel this week. New rivals are picked every Monday.", Ui.MUTED, Ui.TEXT));
 			add(card);
 		}
 		if (u.getLastDuel() != null)
 		{
-			add(Box.createVerticalStrut(4));
+			add(Ui.gap(5));
 			add(lastDuel(u.getLastDuel()));
 		}
 
 		section("Competitions", u, Phase.LIVE);
-		section("Starting soon", u, Phase.UPCOMING);
-		section("Just finished", u, Phase.FINISHED);
 		if (u.getCompetitions().stream().noneMatch(c -> c.getPhase() == Phase.LIVE))
 		{
-			add(Box.createVerticalStrut(6));
-			add(wrapped("No competitions are running right now.", MUTED));
+			add(Ui.section("Competitions"));
+			final JPanel card = Ui.card(open("/events"));
+			card.add(Ui.wrapped("Nothing is running right now.", Ui.MUTED, Ui.TEXT));
+			add(card);
 		}
+		section("Starting soon", u, Phase.UPCOMING);
+		section("Just finished", u, Phase.FINISHED);
 
-		add(Box.createVerticalStrut(8));
-		final JButton open = new JButton("Open competitions");
-		open.setAlignmentX(Component.LEFT_ALIGNMENT);
-		open.setMaximumSize(new Dimension(Integer.MAX_VALUE, open.getPreferredSize().height));
-		open.setToolTipText("Opens scapepath.com in your browser");
-		open.addActionListener(e -> browser.accept(ScapePath.API_BASE_URL + "/events"));
-		add(open);
+		add(Ui.gap(8));
+		add(Ui.plain("All competitions", open("/events")));
+	}
+
+	private Runnable open(String path)
+	{
+		return () -> browser.accept(ScapePath.API_BASE_URL + path);
 	}
 
 	private void section(String name, PluginUpdates u, Phase phase)
@@ -196,12 +177,12 @@ class StandingsView extends JPanel
 		{
 			return;
 		}
-		add(title(name));
+		add(Ui.section(name));
 		for (int i = 0; i < shown.size(); i++)
 		{
 			if (i > 0)
 			{
-				add(Box.createVerticalStrut(4));
+				add(Ui.gap(5));
 			}
 			add(competition(shown.get(i)));
 		}
@@ -209,107 +190,125 @@ class StandingsView extends JPanel
 
 	private JPanel duel(Duel d)
 	{
-		final JPanel card = card("/events");
-		final String cb = d.getRivalCombatLevel() == null ? "" : " (level-" + d.getRivalCombatLevel() + ")";
-		card.add(row(d.getYourName(), Color.WHITE, number(d.getYourScore()), Color.WHITE));
-		card.add(row(d.getRivalName() + cb, MUTED, number(d.getRivalScore()), MUTED));
-		card.add(Box.createVerticalStrut(4));
-		card.add(new ScoreBar(d.getYourScore(), d.getRivalScore()));
-		card.add(Box.createVerticalStrut(4));
-
+		final JPanel card = Ui.card(open("/events"));
 		final long lead = d.getLead();
 		final String unit = "XP".equals(d.getMeasure()) ? "XP" : lead == 1 || lead == -1 ? "kill" : "kills";
-		card.add(line(lead == 0 ? "You're level" : (lead > 0 ? "Ahead by " : "Behind by ") + number(Math.abs(lead)) + " " + unit,
-			lead == 0 ? Color.WHITE : lead > 0 ? AHEAD : BEHIND));
-		card.add(line("Most " + d.getMeasure() + " wins", MUTED));
+		card.add(Ui.bold(lead == 0 ? "You're level" : (lead > 0 ? "Ahead by " : "Behind by ") + Ui.number(Math.abs(lead)) + " " + unit,
+			lead == 0 ? Color.WHITE : lead > 0 ? Ui.GOOD : Ui.BAD));
+		card.add(Ui.gap(5));
+
+		final long total = Math.max(0, d.getYourScore()) + Math.max(0, d.getRivalScore());
+		card.add(new Ui.Bar(total == 0 ? 0.5 : Math.max(0, d.getYourScore()) / (double) total, Ui.GOLD));
+		card.add(Ui.gap(5));
+		card.add(Ui.ends(Ui.line(d.getYourName(), Color.WHITE), Ui.bold(Ui.number(d.getYourScore()), Ui.GOLD)));
+		final String cb = d.getRivalCombatLevel() == null ? "" : " (level-" + d.getRivalCombatLevel() + ")";
+		card.add(Ui.ends(Ui.line(d.getRivalName() + cb, Ui.MUTED), Ui.line(Ui.number(d.getRivalScore()), Ui.MUTED)));
+		card.add(Ui.gap(5));
+		card.add(Ui.line("Most " + d.getMeasure() + " wins", Ui.MUTED));
 		if (d.getEndsAt() != null)
 		{
-			card.add(line(ends(d.getEndsAt()), MUTED));
+			card.add(Ui.line(ends(d.getEndsAt()), Ui.MUTED));
 		}
 		return card;
 	}
 
 	private JPanel lastDuel(Duel d)
 	{
-		final JPanel card = card("/events");
+		final JPanel card = Ui.card(open("/events"));
 		final long lead = d.getLead();
-		card.add(wrapped("Last week: " + (lead == 0 ? "drew with " : lead > 0 ? "beat " : "lost to ") + d.getRivalName(),
-			lead > 0 ? AHEAD : Color.WHITE));
+		card.add(Ui.wrapped("Last week: " + (lead == 0 ? "drew with " : lead > 0 ? "beat " : "lost to ") + d.getRivalName(),
+			lead > 0 ? Ui.GOOD : Color.WHITE, Ui.TEXT));
 		if (d.getReward() != null && d.getReward() > 0)
 		{
-			card.add(line("+" + number(d.getReward()) + " Journey XP", GOLD));
+			card.add(Ui.line("+" + Ui.number(d.getReward()) + " Journey XP", Ui.GOLD));
 		}
 		return card;
 	}
 
 	private JPanel competition(Competition c)
 	{
-		final JPanel card = card(SAFE_ID.matcher(c.getId()).matches() ? "/events/" + c.getId() : "/events");
-		card.add(heading(c));
-		card.add(Box.createVerticalStrut(2));
-
+		final Runnable visit = open(SAFE_ID.matcher(c.getId()).matches() ? "/events/" + c.getId() : "/events");
 		final Entry you = c.getYou();
+		final boolean live = c.getPhase() == Phase.LIVE;
+		// The ones you're in stand out.
+		final JPanel card = live && you != null ? Ui.card(new Color(0x7A, 0x64, 0x28), visit) : Ui.card(visit);
+		card.add(heading(c));
+		card.add(Ui.gap(7));
+
 		if (c.getPhase() == Phase.FINISHED)
 		{
-			card.add(line("You finished " + placeOf(you), Color.WHITE));
+			card.add(Ui.bold("You finished " + placeOf(you), Color.WHITE));
 			if (c.getEarned() != null && c.getEarned() > 0)
 			{
-				card.add(line("+" + number(c.getEarned()) + " Journey XP", GOLD));
+				card.add(Ui.line("+" + Ui.number(c.getEarned()) + " Journey XP", Ui.GOLD));
 			}
 			return card;
 		}
 
-		if (c.getPhase() == Phase.LIVE && you != null)
+		if (live && you != null)
 		{
-			card.add(line((you.getClan() == null ? "You're " : you.getClan() + " is ") + placeOf(you), AHEAD));
-			final JLabel gained = line("", Color.WHITE);
-			card.add(gained);
-			final JLabel gap = you.getToNextPlace() == null ? null : line("", MUTED);
-			if (gap != null)
-			{
-				card.add(gap);
-			}
-			final Runnable refresh = () ->
-			{
-				final long now = gainedNow(c, you);
-				gained.setText((you.getClan() == null ? "" : "You: ") + number(now) + " " + c.getMeasure() + " gained");
-				if (gap != null)
-				{
-					final long left = you.getToNextPlace() - (now - you.getGained());
-					gap.setText(left > 0 ? number(left) + " " + c.getMeasure() + " to #" + (you.getPlace() - 1)
-						: "Enough for #" + (you.getPlace() - 1) + " at next update");
-				}
-			};
-			refresh.run();
-			liveLines.add(refresh);
+			standing(card, c, you);
 		}
 		else if (you != null)
 		{
-			card.add(line("You're entered", AHEAD));
+			card.add(Ui.bold("You're entered", Ui.GOOD));
 		}
 		else if (c.getEnteredAs() != null)
 		{
-			card.add(wrapped("Entered as " + c.getEnteredAs(), MUTED));
-		}
-		else
-		{
-			card.add(line("Not entered. Click to join", GOLD));
+			card.add(Ui.wrapped("Entered as " + c.getEnteredAs(), Ui.MUTED, Ui.TEXT));
 		}
 
 		if (c.getPrize() != null)
 		{
-			card.add(wrapped(c.getPrize(), GOLD));
+			card.add(Ui.wrapped(c.getPrize(), Ui.GOLD, Ui.TEXT));
 		}
 		else if (c.getFirstReward() != null && c.getFirstReward() > 0)
 		{
-			card.add(line("1st: " + number(c.getFirstReward()) + " Journey XP", GOLD));
+			card.add(Ui.line("1st: " + Ui.number(c.getFirstReward()) + " Journey XP", Ui.GOLD));
 		}
-		final Instant when = c.getPhase() == Phase.UPCOMING ? c.getStartsAt() : c.getEndsAt();
-		if (when != null)
+		if (you == null && c.getEnteredAs() == null)
 		{
-			card.add(line(c.getPhase() == Phase.UPCOMING ? "Starts in " + span(when) : ends(when), MUTED));
+			card.add(Ui.gap(6));
+			card.add(Ui.primary("See and join", visit));
 		}
 		return card;
+	}
+
+	/** Where you stand, counting up as you play. */
+	private void standing(JPanel card, Competition c, Entry you)
+	{
+		// Wraps, so a long clan name never hides the place.
+		final JTextArea place = Ui.wrapped((you.getClan() == null ? "You're " : you.getClan() + " is ") + placeOf(you),
+			you.getPlace() <= 3 ? Ui.GOLD : Color.WHITE, Ui.TEXT);
+		place.setFont(FontManager.getRunescapeBoldFont());
+		place.setSize(Ui.TEXT, Short.MAX_VALUE);
+		card.add(place);
+		final JLabel gained = Ui.line("", Ui.GOOD);
+		card.add(gained);
+		final boolean chasing = you.getToNextPlace() != null;
+		final Ui.Bar bar = new Ui.Bar(1, Ui.GOLD);
+		final JLabel gap = Ui.line("", Ui.MUTED);
+		card.add(Ui.gap(4));
+		if (chasing)
+		{
+			card.add(bar);
+			card.add(Ui.gap(3));
+			card.add(gap);
+		}
+		final Runnable refresh = () ->
+		{
+			final long now = gainedNow(c, you);
+			gained.setText((you.getClan() == null ? "" : "You: ") + Ui.number(now) + " " + c.getMeasure() + " gained");
+			if (chasing)
+			{
+				final long left = you.getToNextPlace() - (now - you.getGained());
+				gap.setText(left > 0 ? Ui.number(left) + " " + c.getMeasure() + " to #" + (you.getPlace() - 1)
+					: "Enough for #" + (you.getPlace() - 1) + " at next update");
+				bar.setShare(left <= 0 ? 1 : now / (double) (now + left));
+			}
+		};
+		refresh.run();
+		liveLines.add(refresh);
 	}
 
 	/** The website's count, or the game's own when that has moved on since. */
@@ -322,7 +321,7 @@ class StandingsView extends JPanel
 
 	private static String placeOf(Entry you)
 	{
-		return "#" + number(you.getPlace()) + " of " + number(you.getEntrants());
+		return "#" + Ui.number(you.getPlace()) + " of " + Ui.number(you.getEntrants());
 	}
 
 	private String ends(Instant when)
@@ -342,163 +341,19 @@ class StandingsView extends JPanel
 		return hours > 0 ? hours + "h " + minutes % 60 + "m" : minutes + "m";
 	}
 
-	private static String number(long n)
+	private JPanel heading(Competition c)
 	{
-		return String.format(Locale.US, "%,d", n);
-	}
-
-	// --- building blocks ---------------------------------------------------------------
-
-	private static JLabel title(String text)
-	{
-		final JLabel label = new JLabel(text);
-		label.setFont(FontManager.getRunescapeBoldFont());
-		label.setForeground(GOLD);
-		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		label.setBorder(BorderFactory.createEmptyBorder(8, 0, 4, 0));
-		return label;
-	}
-
-	/** A gold-edged card; with a path, clicking it opens that page of the website. */
-	private JPanel card(@Nullable String path)
-	{
-		final JPanel card = new JPanel()
-		{
-			@Override
-			public Dimension getMaximumSize()
-			{
-				return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-			}
-		};
-		card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-		card.setBackground(CARD);
-		card.setAlignmentX(Component.LEFT_ALIGNMENT);
-		card.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createMatteBorder(0, 2, 0, 0, GOLD),
-			BorderFactory.createEmptyBorder(6, 8, 6, 8)));
-		if (path != null)
-		{
-			card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			card.setToolTipText("Open on scapepath.com");
-			card.addMouseListener(new MouseAdapter()
-			{
-				@Override
-				public void mouseClicked(MouseEvent e)
-				{
-					browser.accept(ScapePath.API_BASE_URL + path);
-				}
-
-				@Override
-				public void mouseEntered(MouseEvent e)
-				{
-					card.setBackground(ColorScheme.DARKER_GRAY_HOVER_COLOR);
-				}
-
-				@Override
-				public void mouseExited(MouseEvent e)
-				{
-					card.setBackground(CARD);
-				}
-			});
-		}
-		return card;
-	}
-
-	private Component heading(Competition c)
-	{
-		final JPanel row = new JPanel(new BorderLayout(6, 0));
-		row.setOpaque(false);
-		row.setAlignmentX(Component.LEFT_ALIGNMENT);
 		final BufferedImage icon = c.getSkill() == null ? null : skillIcons.apply(c.getSkill());
-		if (icon != null)
-		{
-			final JLabel image = new JLabel(new ImageIcon(icon));
-			image.setVerticalAlignment(JLabel.TOP);
-			row.add(image, BorderLayout.WEST);
-		}
-		final JTextArea name = wrapped(c.getTitle(), Color.WHITE);
+		final JPanel text = Ui.column();
+		final JTextArea name = Ui.wrapped(c.getTitle(), Color.WHITE, Ui.TEXT_BY_ICON);
 		name.setFont(FontManager.getRunescapeBoldFont());
-		row.add(name, BorderLayout.CENTER);
-		return row;
-	}
-
-	private static Component row(String left, Color leftColor, String right, Color rightColor)
-	{
-		final JPanel row = new JPanel(new BorderLayout(6, 0));
-		row.setOpaque(false);
-		row.setAlignmentX(Component.LEFT_ALIGNMENT);
-		// The name gives way first: a score is never cut short.
-		row.add(line(left, leftColor), BorderLayout.CENTER);
-		row.add(line(right, rightColor), BorderLayout.EAST);
-		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
-		return row;
-	}
-
-	private static JLabel line(String text, Color color)
-	{
-		final JLabel label = new JLabel(text);
-		label.setFont(FontManager.getRunescapeFont());
-		label.setForeground(color);
-		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		return label;
-	}
-
-	/** Text that wraps to whatever width it is given, and lets clicks through to its card. */
-	private static JTextArea wrapped(String text, Color color)
-	{
-		final JTextArea area = new JTextArea(text)
+		name.setSize(Ui.TEXT_BY_ICON, Short.MAX_VALUE);
+		text.add(name);
+		final Instant when = c.getPhase() == Phase.UPCOMING ? c.getStartsAt() : c.getEndsAt();
+		if (when != null && c.getPhase() != Phase.FINISHED)
 		{
-			@Override
-			public boolean contains(int x, int y)
-			{
-				return false;
-			}
-
-			@Override
-			public Dimension getMaximumSize()
-			{
-				return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-			}
-		};
-		area.setLineWrap(true);
-		area.setWrapStyleWord(true);
-		area.setEditable(false);
-		area.setFocusable(false);
-		area.setOpaque(false);
-		area.setBorder(null);
-		final Font font = FontManager.getRunescapeFont();
-		area.setFont(font);
-		area.setForeground(color);
-		area.setAlignmentX(Component.LEFT_ALIGNMENT);
-		// Swing only knows how tall wrapped text is once it knows how wide it is.
-		area.setSize(170, Short.MAX_VALUE);
-		return area;
-	}
-
-	/** Both scores as shares of one bar. */
-	private static final class ScoreBar extends JPanel
-	{
-		private final double share;
-
-		ScoreBar(long you, long rival)
-		{
-			final long total = Math.max(0, you) + Math.max(0, rival);
-			share = total == 0 ? 0.5 : Math.max(0, you) / (double) total;
-			setOpaque(false);
-			setAlignmentX(Component.LEFT_ALIGNMENT);
-			setPreferredSize(new Dimension(10, 6));
-			setMinimumSize(new Dimension(10, 6));
-			setMaximumSize(new Dimension(Integer.MAX_VALUE, 6));
+			text.add(Ui.line(c.getPhase() == Phase.UPCOMING ? "Starts in " + span(when) : ends(when), Ui.MUTED));
 		}
-
-		@Override
-		protected void paintComponent(Graphics g)
-		{
-			final int yours = (int) Math.round(getWidth() * share);
-			g.setColor(ColorScheme.MEDIUM_GRAY_COLOR);
-			g.fillRect(0, 0, getWidth(), getHeight());
-			g.setColor(GOLD);
-			g.fillRect(0, 0, yours, getHeight());
-		}
+		return Ui.beside(text, Ui.tile(icon == null ? Ui.cup() : new JLabel(new ImageIcon(icon))));
 	}
 }

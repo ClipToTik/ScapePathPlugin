@@ -7,11 +7,14 @@ package com.scapepath.plugin.updates;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import javax.annotation.Nullable;
 
 /**
@@ -45,8 +48,21 @@ public final class UpdatesParser
 				competitions.add(parsed);
 			}
 		}
+		final Long refresh = number(json, "refreshAfterSeconds");
+		return new PluginUpdates(
+			duel(object(json, "duel")),
+			duel(object(json, "lastDuel")),
+			Collections.unmodifiableList(competitions),
+			text(json, "summary"),
+			news(json),
+			flips(object(json, "flips")),
+			refresh == null ? PluginUpdates.EMPTY.getRefreshAfterSeconds() : refresh);
+	}
+
+	private static List<PluginUpdates.News> news(JsonObject o)
+	{
 		final List<PluginUpdates.News> news = new ArrayList<>();
-		for (JsonObject n : objects(json, "news"))
+		for (JsonObject n : objects(o, "news"))
 		{
 			final String id = text(n, "id");
 			final String text = text(n, "text");
@@ -55,14 +71,48 @@ public final class UpdatesParser
 				news.add(new PluginUpdates.News(id, text));
 			}
 		}
-		final Long refresh = number(json, "refreshAfterSeconds");
-		return new PluginUpdates(
-			duel(object(json, "duel")),
-			duel(object(json, "lastDuel")),
-			Collections.unmodifiableList(competitions),
-			text(json, "summary"),
-			Collections.unmodifiableList(news),
-			refresh == null ? PluginUpdates.EMPTY.getRefreshAfterSeconds() : refresh);
+		return Collections.unmodifiableList(news);
+	}
+
+	@Nullable
+	private static PluginUpdates.Flips flips(@Nullable JsonObject f)
+	{
+		if (f == null)
+		{
+			return null;
+		}
+		final List<PluginUpdates.Holding> holding = new ArrayList<>();
+		for (JsonObject h : objects(f, "holding"))
+		{
+			final Long item = number(h, "itemId");
+			final Long quantity = number(h, "quantity");
+			final Double paid = decimal(h, "paid");
+			if (item != null && quantity != null && paid != null)
+			{
+				holding.add(new PluginUpdates.Holding(item.intValue(), or(text(h, "name"), "Item"), quantity,
+					new DecimalFormat("#,##0.##", DecimalFormatSymbols.getInstance(Locale.US)).format(paid),
+					number(h, "sellAt"), number(h, "breakEven"), number(h, "profit")));
+			}
+		}
+		final List<PluginUpdates.Offer> offers = new ArrayList<>();
+		for (JsonObject o : objects(f, "offers"))
+		{
+			final Long item = number(o, "itemId");
+			final Long price = number(o, "price");
+			final Long total = number(o, "total");
+			if (item != null && price != null && total != null)
+			{
+				offers.add(new PluginUpdates.Offer(item.intValue(), or(text(o, "name"), "Item"), "buy".equals(text(o, "side")),
+					price, total, or(number(o, "quantity"), 0L), tone(text(o, "tone")), text(o, "note")));
+			}
+		}
+		return new PluginUpdates.Flips(Collections.unmodifiableList(holding), Collections.unmodifiableList(offers), news(f));
+	}
+
+	private static PluginUpdates.Offer.Tone tone(@Nullable String s)
+	{
+		return "good".equals(s) ? PluginUpdates.Offer.Tone.GOOD
+			: "bad".equals(s) ? PluginUpdates.Offer.Tone.BAD : PluginUpdates.Offer.Tone.PLAIN;
 	}
 
 	@Nullable
@@ -171,12 +221,19 @@ public final class UpdatesParser
 	@Nullable
 	private static Long number(JsonObject o, String key)
 	{
+		final Double d = decimal(o, key);
+		return d == null ? null : (long) (double) d;
+	}
+
+	@Nullable
+	private static Double decimal(JsonObject o, String key)
+	{
 		final JsonElement e = o.get(key);
 		if (e == null || !e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber())
 		{
 			return null;
 		}
-		return (long) e.getAsDouble();
+		return e.getAsDouble();
 	}
 
 	@Nullable

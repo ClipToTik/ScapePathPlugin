@@ -29,6 +29,9 @@ public interface ScapePathTransport
 	/** Report one drop. Best-effort: a drop that does not get through is not retried. */
 	void drop(String deviceToken, String dropJson);
 
+	/** Report how the player's Grand Exchange offers stand. Safe to repeat with the same payload. */
+	OffersOutcome offers(String deviceToken, String offersJson);
+
 	/** Read the duel, competitions and news for one character. Changes nothing on the server. */
 	UpdatesOutcome updates(String deviceToken, long accountHash);
 
@@ -121,6 +124,42 @@ public interface ScapePathTransport
 		public PluginUpdates getUpdates()
 		{
 			return updates;
+		}
+
+		public long getRetryAfterSeconds()
+		{
+			return retryAfterSeconds;
+		}
+	}
+
+	/** Outcome of reporting Grand Exchange offers. */
+	final class OffersOutcome
+	{
+		/** {@code NOT_SYNCED} means the character has to be synced before its offers are taken. */
+		public enum Kind { SAVED, PRO_REQUIRED, INVALID, UNAUTHORIZED, NOT_SYNCED, UNAVAILABLE }
+
+		private final Kind kind;
+		private final long retryAfterSeconds;
+
+		private OffersOutcome(Kind kind, long retryAfterSeconds)
+		{
+			this.kind = kind;
+			this.retryAfterSeconds = retryAfterSeconds;
+		}
+
+		public static OffersOutcome of(Kind kind)
+		{
+			return new OffersOutcome(kind, 0);
+		}
+
+		public static OffersOutcome unavailable(long retryAfterSeconds)
+		{
+			return new OffersOutcome(Kind.UNAVAILABLE, Math.max(0, retryAfterSeconds));
+		}
+
+		public Kind getKind()
+		{
+			return kind;
 		}
 
 		public long getRetryAfterSeconds()

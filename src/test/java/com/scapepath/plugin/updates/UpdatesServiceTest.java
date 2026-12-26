@@ -65,7 +65,72 @@ public class UpdatesServiceTest
 		{
 			news.add(new PluginUpdates.News(id, "About " + id));
 		}
-		return UpdatesOutcome.success(new PluginUpdates(null, null, Collections.emptyList(), summary, news, 300));
+		return UpdatesOutcome.success(new PluginUpdates(null, null, Collections.emptyList(), summary, news, null, 300));
+	}
+
+	private static UpdatesOutcome flipNews(String... ids)
+	{
+		final List<PluginUpdates.News> news = new ArrayList<>();
+		for (String id : ids)
+		{
+			news.add(new PluginUpdates.News(id, "About " + id));
+		}
+		return UpdatesOutcome.success(new PluginUpdates(null, null, Collections.emptyList(), "Duel line",
+			Collections.singletonList(new PluginUpdates.News("duel:1", "About the duel")),
+			new PluginUpdates.Flips(Collections.emptyList(), Collections.emptyList(), news), 300));
+	}
+
+	@Test
+	public void aFinishedBuyIsSaidOnItsOwnLineAndOnce()
+	{
+		service.onTick(1);
+		answer(flipNews("bought:a"));
+		service.onTick(1);
+		assertEquals(java.util.Arrays.asList("About the duel", "About bought:a"), chat);
+		now = now.plusSeconds(300);
+		service.onTick(1);
+		answer(flipNews("bought:a", "bought:b", "bought:c"));
+		service.onTick(1);
+		assertEquals("several at once make one line", 3, chat.size());
+		assertTrue(chat.get(2), chat.get(2).contains("what to sell for"));
+	}
+
+	@Test
+	public void aSavedOfferBringsItsSellPriceSoon()
+	{
+		service.onTick(1);
+		answer(news(null));
+		service.onOffersSaved();
+		now = now.plusSeconds(29);
+		service.onTick(1);
+		assertEquals("not constantly", 1, asked.size());
+		now = now.plusSeconds(1);
+		service.onTick(1);
+		assertEquals(2, asked.size());
+		// Saved while the question was out: that answer can't know about it.
+		service.onOffersSaved();
+		answer(news(null));
+		now = now.plusSeconds(30);
+		service.onTick(1);
+		assertEquals(3, asked.size());
+		answer(news(null));
+		now = now.plusSeconds(299);
+		service.onTick(1);
+		assertEquals(3, asked.size());
+	}
+
+	@Test
+	public void aSavedOfferNeverOverridesARetryWait()
+	{
+		service.onTick(1);
+		answer(news(null));
+		now = now.plusSeconds(300);
+		service.onTick(1);
+		answer(UpdatesOutcome.unavailable(600));
+		service.onOffersSaved();
+		now = now.plusSeconds(60);
+		service.onTick(1);
+		assertEquals(2, asked.size());
 	}
 
 	@Test

@@ -48,10 +48,13 @@ public class UpdatesService
 	private Instant lastAskedAt = Instant.EPOCH;
 	private boolean inFlight;
 	private boolean connected;
+	private boolean failing;
 	@Nullable private Instant lastSyncAt;
 	/** Goes up whenever the character or link changes, so a late answer is ignored. */
 	private int generation;
 	@Nullable private PluginUpdates toAnnounce;
+	/** Something was saved while a question was out, so its answer may already be old. */
+	private boolean askAgain;
 
 	@Inject
 	public UpdatesService(NewsAnnouncer announcer)
@@ -103,11 +106,14 @@ public class UpdatesService
 		if (toAnnounce != null)
 		{
 			// Here rather than when the answer lands, so the player is certainly in game.
-			final String message = announcer.next(toAnnounce);
+			final PluginUpdates said = toAnnounce;
 			toAnnounce = null;
-			if (message != null)
+			for (String message : new String[]{announcer.next(said), announcer.nextFlip(said)})
 			{
-				chat.accept(message);
+				if (message != null)
+				{
+					chat.accept(message);
+				}
 			}
 		}
 
@@ -117,6 +123,7 @@ public class UpdatesService
 			return;
 		}
 		final int asked = generation;
+		askAgain = false;
 		inFlight = true;
 		if (source.fetch(hash, outcome -> onResult(asked, outcome)))
 		{
@@ -156,6 +163,18 @@ public class UpdatesService
 		}
 	}
 
+	/** Call when ScapePath saved a Grand Exchange offer: its sell price should show up soon. */
+	public synchronized void onOffersSaved()
+	{
+		askAgain = inFlight;
+		final Instant soon = lastAskedAt.plus(AFTER_SYNC_GAP);
+		// Never sooner than ScapePath asked for after it couldn't answer.
+		if (view.getStatus() == UpdatesView.Status.READY && !failing && soon.isBefore(nextAt))
+		{
+			nextAt = soon;
+		}
+	}
+
 	private synchronized void onResult(int asked, UpdatesOutcome outcome)
 	{
 		if (asked != generation)
@@ -163,12 +182,17 @@ public class UpdatesService
 			return;
 		}
 		inFlight = false;
+		failing = outcome.getKind() != UpdatesOutcome.Kind.SUCCESS;
 		final Instant now = clock.get();
 		switch (outcome.getKind())
 		{
 			case SUCCESS:
 				final PluginUpdates updates = outcome.getUpdates();
 				nextAt = now.plus(longest(MIN_REFRESH, Duration.ofSeconds(updates.getRefreshAfterSeconds())));
+				if (askAgain)
+				{
+					nextAt = lastAskedAt.plus(AFTER_SYNC_GAP);
+				}
 				toAnnounce = updates;
 				show(new UpdatesView(UpdatesView.Status.READY, updates));
 				break;
@@ -193,6 +217,8 @@ public class UpdatesService
 		generation++;
 		inFlight = false;
 		toAnnounce = null;
+		askAgain = false;
+		failing = false;
 		nextAt = Instant.EPOCH;
 		show(UpdatesView.of(status));
 	}

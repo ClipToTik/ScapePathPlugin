@@ -27,8 +27,8 @@ public final class ScapePath
 	/**
 	 * Base URL of the ScapePath API. HTTPS only. The plugin talks to exactly this
 	 * origin and nowhere else; the integration endpoints hang off it
-	 * ({@code /api/runelite/link}, {@code /sync}, {@code /drop}, {@code /updates},
-	 * {@code /disconnect}).
+	 * ({@code /api/runelite/link}, {@code /sync}, {@code /drop}, {@code /offers},
+	 * {@code /updates}, {@code /disconnect}).
 	 */
 	public static final String API_BASE_URL = "https://www.scapepath.com";
 
@@ -44,7 +44,7 @@ public final class ScapePath
 	 * Plugin version reported in snapshots. Kept in sync with
 	 * {@code runelite-plugin.properties} at release time.
 	 */
-	public static final String VERSION = "0.3.0";
+	public static final String VERSION = "0.4.0";
 
 	/**
 	 * Version of the transport payload contract emitted by the serializer. This is a

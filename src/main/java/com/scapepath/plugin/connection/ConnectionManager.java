@@ -326,6 +326,41 @@ public class ConnectionManager
 	}
 
 	/**
+	 * Report Grand Exchange offers. Returns false, and makes no request, when sync is off or
+	 * nothing is linked; otherwise {@code onResult} is always called once, off the client thread.
+	 */
+	public boolean sendOffers(String offersJson, Consumer<ScapePathTransport.OffersOutcome> onResult)
+	{
+		final String token = tokenStore.get();
+		if (!syncEnabled.getAsBoolean() || token == null || token.isEmpty())
+		{
+			return false;
+		}
+		executor.execute(() ->
+		{
+			ScapePathTransport.OffersOutcome outcome =
+				ScapePathTransport.OffersOutcome.of(ScapePathTransport.OffersOutcome.Kind.UNAVAILABLE);
+			try
+			{
+				// Re-check the opt-in when the request would actually go out.
+				if (syncEnabled.getAsBoolean())
+				{
+					outcome = transport.offers(token, offersJson);
+				}
+			}
+			finally
+			{
+				onResult.accept(outcome);
+			}
+			if (outcome.getKind() == ScapePathTransport.OffersOutcome.Kind.UNAUTHORIZED)
+			{
+				dropRevokedToken(token);
+			}
+		});
+		return true;
+	}
+
+	/**
 	 * Ask for the player's duel, competitions and news. Returns false, and makes no request,
 	 * when sync is off or nothing is linked; otherwise {@code onResult} is always called once,
 	 * off the client thread.

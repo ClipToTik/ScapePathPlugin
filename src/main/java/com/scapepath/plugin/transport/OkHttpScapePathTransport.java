@@ -4,7 +4,9 @@
  */
 package com.scapepath.plugin.transport;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.scapepath.plugin.ScapePath;
 import com.scapepath.plugin.updates.PluginUpdates;
 import com.scapepath.plugin.updates.UpdatesParser;
@@ -177,6 +179,58 @@ class OkHttpScapePathTransport implements ScapePathTransport
 		catch (IOException e)
 		{
 			log.debug("ScapePath drop: network error");
+		}
+	}
+
+	@Override
+	public OffersOutcome offers(String deviceToken, String offersJson)
+	{
+		final Request request = new Request.Builder()
+			.url(url("api/runelite/offers"))
+			.header("Authorization", "Bearer " + deviceToken)
+			.post(RequestBody.create(JSON, offersJson))
+			.build();
+
+		try (Response response = client.newCall(request).execute())
+		{
+			final int status = response.code();
+			log.debug("ScapePath offers: status {}", status);
+			return offersOutcome(status, status == 200 ? parse(response) : null,
+				parseRetryAfter(response.header("Retry-After")));
+		}
+		catch (IOException e)
+		{
+			log.debug("ScapePath offers: network error");
+			return OffersOutcome.of(OffersOutcome.Kind.UNAVAILABLE);
+		}
+	}
+
+	/** Anything not understood counts as no answer: sending the same reports again is safe. */
+	static OffersOutcome offersOutcome(int status, @Nullable JsonObject body, long retryAfterSeconds)
+	{
+		switch (status)
+		{
+			case 200:
+				final JsonElement result = body == null ? null : body.get("result");
+				if (new JsonPrimitive("saved").equals(result))
+				{
+					return OffersOutcome.of(OffersOutcome.Kind.SAVED);
+				}
+				if (new JsonPrimitive("pro_required").equals(result))
+				{
+					return OffersOutcome.of(OffersOutcome.Kind.PRO_REQUIRED);
+				}
+				return OffersOutcome.of(OffersOutcome.Kind.UNAVAILABLE);
+			case 400:
+			case 413:
+				return OffersOutcome.of(OffersOutcome.Kind.INVALID);
+			case 401:
+			case 403:
+				return OffersOutcome.of(OffersOutcome.Kind.UNAUTHORIZED);
+			case 409:
+				return OffersOutcome.of(OffersOutcome.Kind.NOT_SYNCED);
+			default:
+				return OffersOutcome.unavailable(retryAfterSeconds);
 		}
 	}
 

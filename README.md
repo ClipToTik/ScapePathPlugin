@@ -23,11 +23,15 @@ synchronizes to your ScapePath account when you choose to connect.
   5. Optionally turn on **Post big drops** to post drops worth 500K or more, new pets and
      new collection log uniques to your ScapePath feed (`POST /api/runelite/drop`). It is a
      separate setting, off by default.
-  6. While you are logged in, the panel shows your ScapePath duel, Skill of the Month, weekly
+  6. Optionally turn on **Track my flips** to have My flips on the website fill itself in from
+     your own Grand Exchange offers (`POST /api/runelite/offers`): the item, price, amounts and
+     slot of each. The panel then shows what to sell each buy for, and warns you when the price
+     drops under an open buy offer or under something you hold. It needs ScapePath Pro and is a separate setting, off by default.
+  7. While you are logged in, the panel shows your ScapePath duel, Skill of the Month, weekly
      skill and boss races and Clan Clash below **Sync now** (`POST /api/runelite/updates`,
      asked at most every few minutes). When something is new you get one chat message, only
-     visible to you, and never the same one twice. Turn it off with **Event chat message**.
-  7. **Disconnect** from the panel (or from the website) revokes the connection.
+     visible to you, and never the same one twice. Turn it off with **Chat messages**.
+  8. **Disconnect** from the panel (or from the website) revokes the connection.
 - **Nothing is sent until you connect**, only your own account state is ever sent, and the
   device token is a revocable ScapePath credential — never a RuneScape/Jagex/Google/
   RuneLite credential, password, cookie, or session token. If the network is unavailable
@@ -151,8 +155,11 @@ com.scapepath.plugin
 ├── drops
 │   ├── DropReporter          decides which loot to report (opt-in, 400K local floor)
 │   └── DropMessages          reads kill count, collection log and pet game messages
+├── flips
+│   ├── FlipReporter          queues and sends the player's own GE offers (opt-in)
+│   └── OfferReport           how one slot stood at one moment
 ├── updates
-│   ├── PluginUpdates         the duel, competitions and news the website sends
+│   ├── PluginUpdates         the duel, competitions, flips and news the website sends
 │   ├── UpdatesParser         tolerant JSON reader for that answer
 │   ├── UpdatesService        asks while logged in, per character; drives panel and chat
 │   ├── UpdatesView           what the panel can currently say
@@ -199,11 +206,14 @@ com.scapepath.plugin
 │   ├── JsonWriter            deterministic, reflection-free JSON builder
 │   ├── SnapshotPayloadSerializer  AccountSnapshot → versioned JSON (no HTTP)
 │   ├── PayloadPreview        local "what would be sent" description
-│   ├── ScapePathTransport    HTTPS transport seam (link/sync/disconnect)
+│   ├── ScapePathTransport    HTTPS transport seam (link/sync/drop/offers/updates/disconnect)
 │   └── OkHttpScapePathTransport  the ONE networking class (RuneLite-bundled OkHttp, HTTPS)
 └── ui
     ├── ScapePathPanel        side panel: connection controls + data disclosure
-    └── StandingsView         duel and competition cards under the sync button
+    ├── GettingStartedView    first things to do, ticked off, gone once done or hidden
+    ├── FlipsView             what was bought and what to sell it for, and open offers
+    ├── StandingsView         duel and competition cards
+    └── Ui                    cards, bars and buttons shared by all of them
 ```
 
 ## Live updates

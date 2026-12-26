@@ -185,6 +185,82 @@ public class ScapePathPanelTest
 		assertTrue(String.join("\n", allText(panel)).contains("84,250 XP gained"));
 	}
 
+	private static ScapePathPanel withFlips(boolean tracked) throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		panel.updateSettings(true, false, tracked);
+		panel.updateConnection(ConnectionState.CONNECTED, true, Instant.now(), null);
+		panel.updateStandings(new UpdatesView(UpdatesView.Status.READY, UpdatesParserTest.parse(UpdatesParserTest.FLIPS)));
+		drainEdt();
+		return panel;
+	}
+
+	@Test
+	public void showsWhatToSellFor() throws Exception
+	{
+		final ScapePathPanel panel = withFlips(true);
+		final String text = String.join("\n", allText(panel));
+		assertTrue(text, text.contains("Your flips") && text.contains("Paid 812.5 x 10,000") && text.contains("861") && text.contains("+315,000"));
+		assertTrue("a loss says how to get the gp back", text.contains("Loss if sold now") && text.contains("Break even at") && text.contains("1,479,592"));
+		assertTrue(text, text.contains("Buying at 640,000") && text.contains("3 of 8"));
+
+		panel.updateSettings(true, false, false);
+		drainEdt();
+		assertFalse("switched off means off", String.join("\n", allText(panel)).contains("Your flips"));
+		assertFalse(String.join("\n", allText(withFlips(false))).contains("Your flips"));
+	}
+
+	@Test
+	public void firstStepsTickOffThenGoAwayForGood() throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		final int[] finished = {0};
+		panel.setGettingStarted(false, () -> finished[0]++);
+		panel.updateConnection(ConnectionState.CONNECTED, true, null, null);
+		drainEdt();
+		assertTrue(String.join("\n", allText(panel)).contains("1 of 5 done"));
+		panel.updateConnection(ConnectionState.CONNECTED, true, Instant.now(), null);
+		panel.updateStandings(new UpdatesView(UpdatesView.Status.READY, UpdatesParserTest.parse(UpdatesParserTest.SAMPLE)));
+		drainEdt();
+		assertTrue(String.join("\n", allText(panel)).contains("3 of 5 done"));
+		panel.updateSettings(true, true, true);
+		drainEdt();
+		assertFalse(String.join("\n", allText(panel)).contains("Getting started"));
+		assertEquals(1, finished[0]);
+	}
+
+	@Test
+	public void firstStepsCanBeHidden() throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		final int[] finished = {0};
+		panel.setGettingStarted(false, () -> finished[0]++);
+		panel.updateConnection(ConnectionState.CONNECTED, true, null, null);
+		drainEdt();
+		for (AbstractButton b : fieldsOfType(panel, AbstractButton.class))
+		{
+			if ("Hide this".equals(b.getText()))
+			{
+				SwingUtilities.invokeAndWait(b::doClick);
+			}
+		}
+		assertEquals(1, finished[0]);
+		assertFalse(String.join("\n", allText(panel)).contains("Getting started"));
+	}
+
+	@Test
+	public void saysWhenTrackingFlipsNeedsPro() throws Exception
+	{
+		final ScapePathPanel panel = panel();
+		panel.updateConnection(ConnectionState.CONNECTED, true, Instant.now(), null);
+		panel.updateFlipsNeedPro(true);
+		drainEdt();
+		assertTrue(String.join("\n", allText(panel)).contains("Track my flips needs ScapePath Pro"));
+		panel.updateFlipsNeedPro(false);
+		drainEdt();
+		assertFalse(String.join("\n", allText(panel)).contains("Track my flips needs ScapePath Pro"));
+	}
+
 	@Test
 	public void aHalfTypedCodeSurvivesSnapshots() throws Exception
 	{
@@ -232,6 +308,10 @@ public class ScapePathPanelTest
 			{
 				out.add(l.getText());
 			}
+		}
+		for (javax.swing.JTextArea a : fieldsOfType(root, javax.swing.JTextArea.class))
+		{
+			out.add(a.getText());
 		}
 		collectButtons(root, out);
 		return out;

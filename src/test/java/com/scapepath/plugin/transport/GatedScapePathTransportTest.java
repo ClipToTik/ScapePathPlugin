@@ -24,6 +24,7 @@ public class GatedScapePathTransportTest
 		int disconnectCalls;
 		int dropCalls;
 		int updatesCalls;
+		int offersCalls;
 
 		@Override
 		public LinkOutcome link(String code, @Nullable Long accountHash, @Nullable String rsn,
@@ -47,6 +48,13 @@ public class GatedScapePathTransportTest
 		}
 
 		@Override
+		public OffersOutcome offers(String deviceToken, String offersJson)
+		{
+			offersCalls++;
+			return OffersOutcome.of(OffersOutcome.Kind.SAVED);
+		}
+
+		@Override
 		public UpdatesOutcome updates(String deviceToken, long accountHash)
 		{
 			updatesCalls++;
@@ -64,19 +72,21 @@ public class GatedScapePathTransportTest
 	public void disabledBlocksEveryNetworkMethod()
 	{
 		final CountingTransport delegate = new CountingTransport();
-		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> false);
+		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> false, () -> true);
 
 		final ScapePathTransport.LinkOutcome link = gated.link("CODE", 1L, "rsn", "IRONMAN");
 		final ScapePathTransport.SyncOutcome sync = gated.sync("token", "{}");
 		gated.disconnect("token");
 		gated.drop("token", "{}");
 		gated.updates("token", 1L);
+		gated.offers("token", "{}");
 
 		// The real transport was never touched — no request left the process.
 		assertEquals(0, delegate.linkCalls);
 		assertEquals(0, delegate.syncCalls);
 		assertEquals(0, delegate.dropCalls);
 		assertEquals(0, delegate.updatesCalls);
+		assertEquals(0, delegate.offersCalls);
 		assertEquals(0, delegate.disconnectCalls);
 
 		// And callers get safe, non-authenticating outcomes.
@@ -89,7 +99,7 @@ public class GatedScapePathTransportTest
 	{
 		final CountingTransport delegate = new CountingTransport();
 		final boolean[] allowed = {false};
-		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> allowed[0]);
+		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> allowed[0], () -> true);
 
 		gated.sync("token", "{}");
 		assertEquals(0, delegate.syncCalls); // disabled: blocked
@@ -104,10 +114,23 @@ public class GatedScapePathTransportTest
 	}
 
 	@Test
+	public void offersAlsoNeedTheirOwnSwitch()
+	{
+		final CountingTransport delegate = new CountingTransport();
+		final boolean[] flips = {false};
+		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> true, () -> flips[0]);
+		assertEquals(ScapePathTransport.OffersOutcome.Kind.UNAVAILABLE, gated.offers("token", "{}").getKind());
+		assertEquals(0, delegate.offersCalls);
+		flips[0] = true;
+		assertEquals(ScapePathTransport.OffersOutcome.Kind.SAVED, gated.offers("token", "{}").getKind());
+		assertEquals(1, delegate.offersCalls);
+	}
+
+	@Test
 	public void enabledPassesThroughToDelegate()
 	{
 		final CountingTransport delegate = new CountingTransport();
-		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> true);
+		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> true, () -> true);
 
 		gated.link("CODE", 1L, "rsn", "IRONMAN");
 		gated.sync("token", "{}");

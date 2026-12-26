@@ -33,19 +33,23 @@ public class GatedScapePathTransport implements ScapePathTransport
 {
 	private final ScapePathTransport delegate;
 	private final BooleanSupplier networkAllowed;
+	/** "Track my flips", re-read per request like the main switch. */
+	private final BooleanSupplier offersAllowed;
 
 	@Inject
 	public GatedScapePathTransport(OkHttpScapePathTransport delegate, ScapePathConfig config)
 	{
 		// Bind to the concrete networking transport; read the live opt-in each call.
-		this(delegate, config::syncEnabled);
+		this(delegate, config::syncEnabled, config::trackFlips);
 	}
 
 	/** Test seam: supply the gate directly. */
-	GatedScapePathTransport(ScapePathTransport delegate, BooleanSupplier networkAllowed)
+	GatedScapePathTransport(ScapePathTransport delegate, BooleanSupplier networkAllowed,
+		BooleanSupplier offersAllowed)
 	{
 		this.delegate = delegate;
 		this.networkAllowed = networkAllowed;
+		this.offersAllowed = offersAllowed;
 	}
 
 	private boolean blocked()
@@ -87,6 +91,16 @@ public class GatedScapePathTransport implements ScapePathTransport
 			return;
 		}
 		delegate.drop(deviceToken, dropJson);
+	}
+
+	@Override
+	public OffersOutcome offers(String deviceToken, String offersJson)
+	{
+		if (blocked() || !offersAllowed.getAsBoolean())
+		{
+			return OffersOutcome.of(OffersOutcome.Kind.UNAVAILABLE);
+		}
+		return delegate.offers(deviceToken, offersJson);
 	}
 
 	@Override

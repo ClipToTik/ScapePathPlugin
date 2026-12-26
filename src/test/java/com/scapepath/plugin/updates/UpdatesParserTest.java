@@ -72,4 +72,34 @@ public class UpdatesParserTest
 		final PluginUpdates u = parse("{\"competitions\":[{\"id\":\"c\",\"phase\":\"live\",\"title\":\"<html><b>Hi\\n there\"}]}");
 		assertEquals("htmlbHi there", u.getCompetitions().get(0).getTitle());
 	}
+
+	/** Shared with the panel test. */
+	public static final String FLIPS = "{\"competitions\":[],\"flips\":{\"holding\":["
+		+ "{\"itemId\":385,\"name\":\"Shark\",\"quantity\":10000,\"paid\":812.5,\"sellAt\":861,\"breakEven\":829,\"profit\":315000},"
+		+ "{\"itemId\":4151,\"name\":\"Abyssal whip\",\"quantity\":70,\"paid\":1450000,\"sellAt\":1390000,\"breakEven\":1479592,\"profit\":-6146000},"
+		+ "{\"name\":\"no id\"}],"
+		+ "\"offers\":[{\"slot\":0,\"side\":\"buy\",\"itemId\":11235,\"name\":\"Dark bow\",\"price\":640000,\"total\":8,\"quantity\":3,"
+		+ "\"tone\":\"bad\",\"note\":\"It now sells for 610,000, less than you're paying. Cancel it and buy lower.\"},"
+		+ "{\"slot\":1,\"side\":\"sell\",\"itemId\":2,\"name\":\"Cannonball\",\"price\":212,\"total\":11000,\"quantity\":7300,\"tone\":\"good\",\"note\":\"Priced to sell.\"}],"
+		+ "\"news\":[{\"id\":\"bought:a\",\"text\":\"Bought <b>Shark\"}]}}";
+
+	@Test
+	public void readsFlips()
+	{
+		final PluginUpdates.Flips f = parse(FLIPS).getFlips();
+		assertEquals(2, f.getHolding().size());
+		assertEquals("812.5", f.getHolding().get(0).getPaid());
+		assertEquals("1,450,000", f.getHolding().get(1).getPaid());
+		assertEquals(Long.valueOf(-6146000), f.getHolding().get(1).getProfit());
+		assertEquals(PluginUpdates.Offer.Tone.BAD, f.getOffers().get(0).getTone());
+		assertTrue(f.getOffers().get(0).isBuy());
+		assertEquals("Bought bShark", f.getNews().get(0).getText());
+	}
+
+	@Test
+	public void noFlipsIsNotAnEmptyList()
+	{
+		assertNull(parse("{\"competitions\":[]}").getFlips());
+		assertNull(parse("{\"competitions\":[],\"flips\":null}").getFlips());
+	}
 }

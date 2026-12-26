@@ -36,6 +36,9 @@ public interface GameStateAccessor
 	/** {@code true} only when fully logged in with a local player available. */
 	boolean isLoggedIn();
 
+	/** {@code true} when the game itself says logged in, even if the player hasn't appeared yet. */
+	boolean isInGame();
+
 	/**
 	 * Stable per-account identifier, or {@code -1} when logged out / unavailable.
 	 * This is not personal information and not a credential.

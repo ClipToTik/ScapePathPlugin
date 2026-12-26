@@ -20,7 +20,7 @@ import javax.inject.Singleton;
 import net.runelite.client.config.ConfigManager;
 
 /**
- * Turns news into at most one chat line, and remembers what has been said so that nothing
+ * Turns news into at most one chat line for events and one for flips, and remembers what has been said so that nothing
  * is ever announced twice, including after a restart.
  */
 @Singleton
@@ -55,6 +55,21 @@ public class NewsAnnouncer
 	@Nullable
 	public String next(PluginUpdates updates)
 	{
+		return next(updates.getNews(), updates.getSummary() != null ? updates.getSummary()
+			: "You have several new ScapePath results. Open the ScapePath panel to see them.");
+	}
+
+	/** The same for flips, which are never folded into the line about duels and competitions. */
+	@Nullable
+	public String nextFlip(PluginUpdates updates)
+	{
+		return updates.getFlips() == null ? null : next(updates.getFlips().getNews(),
+			"Several of your Grand Exchange offers have news. Open the ScapePath panel to see what to sell for.");
+	}
+
+	@Nullable
+	private String next(List<PluginUpdates.News> news, String several)
+	{
 		if (!enabled.getAsBoolean())
 		{
 			return null;
@@ -67,7 +82,7 @@ public class NewsAnnouncer
 		}
 
 		final List<PluginUpdates.News> fresh = new ArrayList<>();
-		for (PluginUpdates.News n : updates.getNews())
+		for (PluginUpdates.News n : news)
 		{
 			final String id = n.getId().replace(',', '_');
 			// Current news moves to the end, so trimming only ever drops old news.
@@ -85,11 +100,6 @@ public class NewsAnnouncer
 		final List<String> ids = new ArrayList<>(seen);
 		save.accept(String.join(",", ids.subList(Math.max(0, ids.size() - MAX_REMEMBERED), ids.size())));
 
-		if (fresh.size() == 1)
-		{
-			return fresh.get(0).getText();
-		}
-		return updates.getSummary() != null ? updates.getSummary()
-			: "You have " + fresh.size() + " new ScapePath results. Open the ScapePath panel to see them.";
+		return fresh.size() == 1 ? fresh.get(0).getText() : several;
 	}
 }

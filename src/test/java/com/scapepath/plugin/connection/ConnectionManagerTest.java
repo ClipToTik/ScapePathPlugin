@@ -80,6 +80,8 @@ public class ConnectionManagerTest
 		int disconnectCalls;
 		int dropCalls;
 		int updatesCalls;
+		int offersCalls;
+		OffersOutcome offersResult = OffersOutcome.of(OffersOutcome.Kind.SAVED);
 		UpdatesOutcome updatesResult = UpdatesOutcome.success(com.scapepath.plugin.updates.PluginUpdates.EMPTY);
 		String lastTokenSeen;
 		String lastPayloadSeen;
@@ -104,6 +106,14 @@ public class ConnectionManagerTest
 		public void drop(String deviceToken, String dropJson)
 		{
 			dropCalls++;
+		}
+
+		@Override
+		public OffersOutcome offers(String deviceToken, String offersJson)
+		{
+			offersCalls++;
+			lastTokenSeen = deviceToken;
+			return offersResult;
 		}
 
 		@Override
@@ -164,6 +174,32 @@ public class ConnectionManagerTest
 		cm.fetchUpdates(1L, o -> store.set("newer"));
 		assertEquals(ConnectionState.CONNECTED, cm.getState());
 		cm.fetchUpdates(1L, o -> { });
+		assertEquals(ConnectionState.DISCONNECTED, cm.getState());
+		assertNull(store.get());
+	}
+
+	@Test
+	public void offersNeedSyncOnAndALink()
+	{
+		final FakeTransport t = new FakeTransport();
+		assertFalse(manager(new FakeTokenStore("tok"), t, () -> false).sendOffers("{}", o -> { }));
+		assertFalse(manager(new FakeTokenStore(null), t).sendOffers("{}", o -> { }));
+		assertEquals(0, t.offersCalls);
+
+		final ScapePathTransport.OffersOutcome[] got = new ScapePathTransport.OffersOutcome[1];
+		assertTrue(manager(new FakeTokenStore("tok"), t).sendOffers("{}", o -> got[0] = o));
+		assertEquals("tok", t.lastTokenSeen);
+		assertEquals(ScapePathTransport.OffersOutcome.Kind.SAVED, got[0].getKind());
+	}
+
+	@Test
+	public void offersWithARevokedTokenDisconnect()
+	{
+		final FakeTokenStore store = new FakeTokenStore("tok");
+		final FakeTransport t = new FakeTransport();
+		t.offersResult = ScapePathTransport.OffersOutcome.of(ScapePathTransport.OffersOutcome.Kind.UNAUTHORIZED);
+		final ConnectionManager cm = manager(store, t);
+		cm.sendOffers("{}", o -> { });
 		assertEquals(ConnectionState.DISCONNECTED, cm.getState());
 		assertNull(store.get());
 	}

@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
@@ -55,6 +56,20 @@ public class ScapePathConfigTest
 	public void postingDropsIsASeparateOptIn()
 	{
 		assertFalse(new ScapePathConfig() {}.postDrops());
+	}
+
+	@Test
+	public void trackingFlipsIsASeparateOptInThatSaysWhatIsSent() throws NoSuchMethodException
+	{
+		assertFalse(new ScapePathConfig() {}.trackFlips());
+		final ConfigItem item = ScapePathConfig.class.getMethod("trackFlips").getAnnotation(ConfigItem.class);
+		assertEquals("Track my flips", item.name());
+		assertEquals(ScapePathConfig.accountSyncSection, item.section());
+		for (String word : new String[]{"item", "price", "amounts", "slot"})
+		{
+			assertTrue(word, item.description().contains(word));
+		}
+		assertTrue(item.warning().contains("3rd-party server"));
 	}
 
 	@Test

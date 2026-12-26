@@ -25,6 +25,7 @@ public interface ScapePathConfig extends Config
 	// (default-on) value; this new key defaults to false and requires explicit opt-in.
 	String KEY_SYNC_ENABLED = "scapePathDataSyncEnabled";
 	String KEY_POST_DROPS = "scapePathPostDrops";
+	String KEY_TRACK_FLIPS = "scapePathTrackFlips";
 	String KEY_EVENT_MESSAGES = "scapePathEventMessages";
 
 	@ConfigSection(
@@ -88,12 +89,27 @@ public interface ScapePathConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = KEY_EVENT_MESSAGES,
-		name = "Event chat message",
-		description = "Show one chat message, only to you, when there is something new in your ScapePath duel "
-			+ "or competitions. Each thing is mentioned once. Needs account data sync on and a connected account.",
+		keyName = KEY_TRACK_FLIPS,
+		name = "Track my flips",
+		description = "Fill in My flips on ScapePath from your own Grand Exchange offers, and show what to sell for. Sends the "
+			+ "item, price, amounts and slot of each of your offers, and whether it is filling, finished, "
+			+ "cancelled or collected. Needs ScapePath Pro, account data sync on and a connected account.",
+		warning = "This plugin submits your IP address and your Grand Exchange offers to a 3rd-party server not controlled or verified by Runelite developers.",
 		section = accountSyncSection,
 		position = 2
+	)
+	default boolean trackFlips()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = KEY_EVENT_MESSAGES,
+		name = "Chat messages",
+		description = "Show one chat message, only to you, when there is something new in your ScapePath duel "
+			+ "or competitions, or a tracked flip is ready to sell. Each thing is mentioned once. Needs account data sync on and a connected account.",
+		section = accountSyncSection,
+		position = 3
 	)
 	default boolean eventMessages()
 	{

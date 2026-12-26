@@ -22,6 +22,7 @@ import com.scapepath.plugin.connection.ConnectionManager;
 import com.scapepath.plugin.connection.ConnectionState;
 import com.scapepath.plugin.connection.TokenStore;
 import com.scapepath.plugin.drops.DropReporter;
+import com.scapepath.plugin.flips.FlipReporter;
 import com.scapepath.plugin.game.BankTracker;
 import com.scapepath.plugin.game.CollectionLogDefinitions;
 import com.scapepath.plugin.game.CombatAchievementDefinitions;
@@ -45,6 +46,7 @@ import net.runelite.api.Skill;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.GrandExchangeOfferChanged;
 import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
@@ -61,6 +63,8 @@ import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.game.SkillIconManager;
 import net.runelite.client.plugins.Plugin;
@@ -84,7 +88,7 @@ import net.runelite.http.api.loottracker.LootRecordType;
  * user explicitly connects their ScapePath account (entering a one-time code), the
  * normalized snapshot is synced over HTTPS via {@link ConnectionManager}; nothing is
  * transmitted otherwise. Big drops are posted only when the separate "Post big drops"
- * setting is on.</p>
+ * setting is on, and Grand Exchange offers only when "Track my flips" is.</p>
  *
  * <p>Responsibilities kept here are lifecycle and orchestration only: registering
  * collectors, subscribing to RuneLite events, and driving snapshot rebuilds on the
@@ -155,6 +159,9 @@ public class ScapePathPlugin extends Plugin
 	private DropReporter dropReporter;
 
 	@Inject
+	private FlipReporter flipReporter;
+
+	@Inject
 	private UpdatesService updatesService;
 
 	@Inject
@@ -164,10 +171,16 @@ public class ScapePathPlugin extends Plugin
 	private SkillIconManager skillIconManager;
 
 	@Inject
+	private ItemManager itemManager;
+
+	@Inject
 	private ClientThread clientThread;
 
 	@Inject
 	private ClientToolbar clientToolbar;
+
+	/** The first-time steps are over. Not a {@code @ConfigItem}, so it never shows in settings. */
+	private static final String KEY_STARTED = "gettingStartedDone";
 
 	private ScapePathPanel panel;
 	private NavigationButton navButton;
@@ -215,9 +228,14 @@ public class ScapePathPlugin extends Plugin
 			connectionManager::link,
 			connectionManager::syncNow,
 			connectionManager::disconnect);
-		panel.setStandingsHelpers(this::skillIcon, LinkBrowser::browse);
+		panel.setHelpers(this::skillIcon, (id, label) -> itemManager.getImage(id).addTo(label), LinkBrowser::browse);
+		panel.setGettingStarted(configManager.getConfiguration(ScapePath.CONFIG_GROUP, KEY_STARTED) != null,
+			() -> configManager.setConfiguration(ScapePath.CONFIG_GROUP, KEY_STARTED, true));
+		updateSettings();
 		final ScapePathPanel p = panel;
 		snapshotService.setListener(snapshot -> p.update(snapshot, !game.isTemporaryWorld()));
+		flipReporter.start(connectionManager::sendOffers, connectionManager::syncNow, p::updateFlipsNeedPro,
+			updatesService::onOffersSaved);
 		updatesService.start(connectionManager::fetchUpdates, p::updateStandings, this::showInChat);
 
 		navButton = NavigationButton.builder()
@@ -252,11 +270,30 @@ public class ScapePathPlugin extends Plugin
 		// connection survives restarts.
 		connectionManager.setStateListener(null);
 		connectionManager.setSnapshotSupplier(null);
+		flipReporter.stop();
 		dropReporter.setSink(null);
 		dropReporter.reset();
 		bankTracker.reset();
 		snapshotDirty = false;
 		log.debug("ScapePath stopped");
+	}
+
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if (ScapePath.CONFIG_GROUP.equals(event.getGroup()))
+		{
+			updateSettings();
+		}
+	}
+
+	private void updateSettings()
+	{
+		final ScapePathPanel p = panel;
+		if (p != null)
+		{
+			p.updateSettings(config.syncEnabled(), config.postDrops(), config.trackFlips());
+		}
 	}
 
 	@Subscribe
@@ -268,6 +305,11 @@ public class ScapePathPlugin extends Plugin
 			// another. It reverts to "never synced" until reopened.
 			bankTracker.reset();
 			dropReporter.reset();
+			flipReporter.onLogout();
+		}
+		else if (event.getGameState() == GameState.HOPPING)
+		{
+			flipReporter.onHop();
 		}
 
 		// Login (and other transitions) invalidate the snapshot.
@@ -328,6 +370,12 @@ public class ScapePathPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onGrandExchangeOfferChanged(GrandExchangeOfferChanged event)
+	{
+		flipReporter.onOffer(event.getSlot(), event.getOffer());
+	}
+
+	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
 		// The game's own messages only: what other players say is never read.
@@ -372,6 +420,8 @@ public class ScapePathPlugin extends Plugin
 		{
 			updatesService.onTick(game.getAccountHash());
 		}
+
+		flipReporter.onTick();
 
 		// Event handlers run on the client thread, so reading here is safe. This
 		// coalesces bursts (e.g. the ~23 StatChanged events fired at login) into one
@@ -423,6 +473,11 @@ public class ScapePathPlugin extends Plugin
 	private void onConnectionStateChanged(ConnectionState state)
 	{
 		configManager.setConfiguration(ScapePath.CONFIG_GROUP, "connectionStatus", state.getDisplayText());
+		if (!connectionManager.isConnected())
+		{
+			// The next link could be another ScapePath account.
+			flipReporter.reset();
+		}
 		updatesService.onConnection(connectionManager.isConnected(), connectionManager.getLastSyncAt());
 		final ScapePathPanel p = panel;
 		if (p != null)

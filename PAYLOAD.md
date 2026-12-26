@@ -188,13 +188,39 @@ prices, a new pet, or a new collection log slot:
 - Kill counts, log slots and pets are read from the game's own messages. Chat from players
   is never read or sent.
 
+### Grand Exchange offers (only with "Track my flips" on)
+
+A third setting, off by default. When it is on and you are connected, the plugin sends how
+your own Grand Exchange offers stand to `POST /api/runelite/offers`, so the website can fill in
+My flips. It needs ScapePath Pro; without it the website keeps nothing, and the plugin says so
+in the panel and waits an hour before asking again.
+
+```json
+{"schemaVersion":1,"accountHash":"42","session":"20000000-0000-4000-8000-000000000001","offers":[
+ {"seq":41,"slot":0,"state":"BUYING","itemId":385,"price":800,"totalQuantity":10000,
+  "quantity":4000,"spent":3180000},
+ {"seq":42,"slot":2,"state":"EMPTY"}]}
+```
+
+- `slot` (0 to 7), `state` (filling, finished, cancelled or collected), the item, your price, how
+  many you asked for, how many so far and the gp so far. A collected slot sends only its number.
+- `session` is a random id made each time the plugin starts, and `seq` counts the reports in it.
+  They only stop a repeated report from being counted twice, and identify nothing else.
+- Sent about 5 seconds after an offer finishes, is cancelled or is collected, when you log out,
+  and at most every 30 seconds while one is filling. With no answer, the same request is repeated later.
+- Offers are only ever sent for the character that made them. Turning the setting off drops
+  anything not sent yet.
+- Nothing is sent on Leagues, Deadman, beta, tournament or speedrunning worlds.
+- Other players' offers, and who you traded with, are never read or sent.
+
 ### Duel and competition standings
 
 While sync is on, you are connected and logged in, the plugin asks
 `POST /api/runelite/updates` for your own duel, competitions and news, at most every few
-minutes and after a sync. It sends only `{"accountHash":"42"}` with the device token, so the
+minutes and soon after a sync. With "Track my flips" on, it also asks soon after one of your
+offers was saved, and the answer includes that character's tracked flips and what to sell them for. It sends only `{"accountHash":"42"}` with the device token, so the
 website knows which of your linked characters to answer for. Nothing on the website changes.
-The answer is shown in the side panel and as one chat message that only you can see. The ids
+The answer is shown in the side panel and as chat messages that only you can see. The ids
 of news already shown are kept in RuneLite's settings on your computer so it is not repeated.
 
 ## DATA WE NEVER SEND
