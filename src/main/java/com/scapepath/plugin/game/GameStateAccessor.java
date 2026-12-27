@@ -6,9 +6,11 @@ package com.scapepath.plugin.game;
 
 import com.scapepath.plugin.snapshot.data.ItemSnapshot;
 import java.util.List;
+import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.Quest;
 import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
+import net.runelite.api.widgets.Widget;
 
 /**
  * Narrow, read-only abstraction over the RuneLite {@code Client} for the exact account
@@ -88,6 +90,12 @@ public interface GameStateAccessor
 
 	/** {@code true} on Leagues, Deadman, beta, tournament and other worlds that are not the main game. */
 	boolean isTemporaryWorld();
+
+	/** The player's own Grand Exchange slots as the client has them now. */
+	GrandExchangeOffer[] getGrandExchangeOffers();
+
+	/** What the Grand Exchange history tab lists, or nothing when it isn't open. */
+	Widget[] getTradeHistoryWidgets();
 
 	/** Value of a varbit by id (used for achievement-diary completion). */
 	int getVarbitValue(int varbitId);

@@ -14,18 +14,22 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.GrandExchangeOfferState;
+import net.runelite.api.widgets.Widget;
 
 /**
  * Tells ScapePath how the player's own Grand Exchange offers stand, so the website can fill in
- * their flips. Off until the player turns on "Track my flips".
+ * their flips, and which trades the history tab lists when they open it. Off until the player
+ * turns on "Track my flips".
  *
  * <p>The website works out what changed from the order of the reports, so they go out in
  * order, one request at a time, and a request nobody answered is repeated exactly.</p>
@@ -34,6 +38,7 @@ import net.runelite.api.GrandExchangeOfferState;
  * method is synchronized. None of them block. Holds no reference to the network: requests go
  * to the sender, which is the gated {@code ConnectionManager}.</p>
  */
+@Slf4j
 @Singleton
 public class FlipReporter
 {
@@ -60,12 +65,18 @@ public class FlipReporter
 	private final Supplier<Instant> clock;
 
 	private Sender sender = (json, onResult) -> false;
+	private Sender historySender = (json, onResult) -> false;
 	private Runnable syncFirst = () -> { };
 	private Consumer<Boolean> proListener = needed -> { };
 	private Runnable onSaved = () -> { };
 
 	private String session = UUID.randomUUID().toString();
 	private long seq;
+	/**
+	 * The slots have to be read once, because the client only reports them on login, on a hop or
+	 * when they change, and the website may not have what it said then.
+	 */
+	private boolean slotsUnread = true;
 
 	/** Reports that arrived before the game said whose they are. */
 	private final List<OfferReport> unclaimed = new ArrayList<>();
@@ -81,6 +92,14 @@ public class FlipReporter
 	private Instant lastSentAt = Instant.EPOCH;
 	private Instant retryAt = Instant.EPOCH;
 	private int failures;
+
+	/** The history tab as it was last read, until the website has answered. */
+	@Nullable private String history;
+	/** The last one the website answered for good. It isn't sent again. */
+	@Nullable private String answeredHistory;
+	private Instant historyRetryAt = Instant.EPOCH;
+	private int historyFailures;
+
 	private boolean proNeeded;
 	private boolean proShown;
 
@@ -99,13 +118,16 @@ public class FlipReporter
 	}
 
 	/**
+	 * @param sender takes the state of the offers, {@code historySender} the history tab
 	 * @param syncFirst asks for an account sync, for a character the website doesn't know yet
 	 * @param proListener told when the website starts or stops saying this needs Pro
 	 */
-	public synchronized void start(Sender sender, Runnable syncFirst, Consumer<Boolean> proListener, Runnable onSaved)
+	public synchronized void start(Sender sender, Sender historySender, Runnable syncFirst,
+		Consumer<Boolean> proListener, Runnable onSaved)
 	{
 		reset();
 		this.sender = sender;
+		this.historySender = historySender;
 		this.syncFirst = syncFirst;
 		this.proListener = proListener;
 		this.onSaved = onSaved;
@@ -117,6 +139,7 @@ public class FlipReporter
 	{
 		reset();
 		sender = (json, onResult) -> false;
+		historySender = (json, onResult) -> false;
 		syncFirst = () -> { };
 		proListener = needed -> { };
 	}
@@ -125,7 +148,10 @@ public class FlipReporter
 	public synchronized void reset()
 	{
 		clear();
+		slotsUnread = true;
+		answeredHistory = null;
 		retryAt = Instant.EPOCH;
+		historyRetryAt = Instant.EPOCH;
 		proNeeded = false;
 		showPro();
 	}
@@ -150,25 +176,77 @@ public class FlipReporter
 		}
 	}
 
+	/** The history tab was filled in. Client thread. */
+	public synchronized void onHistoryTab()
+	{
+		if (!enabled.getAsBoolean() || !claim())
+		{
+			return;
+		}
+		final Widget[] widgets = game.getTradeHistoryWidgets();
+		final List<Trade> trades = HistoryTab.read(widgets, game::canonicalItemId);
+		if (trades == null)
+		{
+			if (widgets.length > 1) // one is the line that says there are no trades
+			{
+				log.debug("ScapePath: the Grand Exchange history tab could not be read");
+			}
+			return;
+		}
+		final JsonWriter w = new JsonWriter().beginObject()
+			.name("schemaVersion").value((long) ScapePath.SCHEMA_VERSION)
+			.name("accountHash").value(String.valueOf(owner))
+			.name("trades").beginArray();
+		trades.forEach(trade -> trade.write(w));
+		final String json = w.endArray().endObject().toJson();
+		history = json.equals(answeredHistory) ? null : json;
+	}
+
 	/** Client thread, once a game tick. */
 	public synchronized void onTick()
 	{
 		if (!enabled.getAsBoolean())
 		{
 			clear();
+			slotsUnread = true;
 			showPro();
 			return;
 		}
 		showPro();
 		if (claim())
 		{
+			if (slotsUnread)
+			{
+				slotsUnread = false;
+				readSlots();
+				onHistoryTab(); // in case it was already open
+			}
 			send(false);
 		}
+	}
+
+	private void readSlots()
+	{
+		final GrandExchangeOffer[] offers = game.getGrandExchangeOffers();
+		for (int slot = 0; slot < offers.length; slot++)
+		{
+			if (offers[slot] != null)
+			{
+				onOffer(slot, offers[slot]);
+			}
+		}
+	}
+
+	/** Logging in: the client reports every slot itself, and until it has they only look empty. */
+	public synchronized void onLogin()
+	{
+		slotsUnread = false;
 	}
 
 	/** The player is hopping: what the old world said and nobody claimed is void. */
 	public synchronized void onHop()
 	{
+		slotsUnread = false;
 		unclaimed.clear();
 	}
 
@@ -246,30 +324,54 @@ public class FlipReporter
 		}
 	}
 
+	/** One request at a time, offers first. */
 	private void send(boolean now)
 	{
-		final Instant time = clock.get();
-		if (sending || time.isBefore(retryAt))
+		if (sending)
 		{
 			return;
+		}
+		if (offersDue(now))
+		{
+			lastSentAt = clock.get();
+			send(sender, batch, this::onResult);
+		}
+		else if (history != null && !clock.get().isBefore(historyRetryAt))
+		{
+			send(historySender, history, this::onHistoryResult);
+		}
+	}
+
+	private void send(Sender to, String json, BiConsumer<String, OffersOutcome> onResult)
+	{
+		sending = true;
+		if (!to.send(json, outcome -> onResult.accept(json, outcome)))
+		{
+			sending = false;
+			clear();
+			// Nothing is linked yet. Once it is, the website still has to hear about these slots.
+			slotsUnread = true;
+		}
+	}
+
+	/** True when {@link #batch} should go out now. */
+	private boolean offersDue(boolean now)
+	{
+		final Instant time = clock.get();
+		if (time.isBefore(retryAt))
+		{
+			return false;
 		}
 		if (batch == null)
 		{
 			if (waiting.isEmpty() || !now && (time.isBefore(due) || time.isBefore(lastSentAt.plus(SOON))))
 			{
-				return;
+				return false;
 			}
 			batch = nextBatch();
 			due = waiting.isEmpty() ? Instant.MAX : time;
 		}
-		final String sent = batch;
-		sending = true;
-		lastSentAt = time;
-		if (!sender.send(sent, outcome -> onResult(sent, outcome)))
-		{
-			sending = false;
-			clear();
-		}
+		return true;
 	}
 
 	private String nextBatch()
@@ -298,16 +400,13 @@ public class FlipReporter
 		switch (outcome.getKind())
 		{
 			case SAVED:
-				proNeeded = false;
-				showPro();
+				setProNeeded(false);
 				answered();
 				onSaved.run();
 				break;
 			case PRO_REQUIRED:
-				proNeeded = true;
-				showPro();
 				answered();
-				retryAt = clock.get().plus(PRO_RETRY);
+				setProNeeded(true);
 				break;
 			case INVALID:
 				answered();
@@ -316,12 +415,48 @@ public class FlipReporter
 				clear();
 				break;
 			case NOT_SYNCED:
-				retryLater(0);
+				retryAt = nextTry(failures++, 0);
 				syncFirst.run();
 				break;
 			case UNAVAILABLE:
 			default:
-				retryLater(outcome.getRetryAfterSeconds());
+				retryAt = nextTry(failures++, outcome.getRetryAfterSeconds());
+				break;
+		}
+	}
+
+	private synchronized void onHistoryResult(String sent, OffersOutcome outcome)
+	{
+		sending = false;
+		if (!sent.equals(history))
+		{
+			return; // dropped while it was out, or the tab has changed since and that goes next
+		}
+		switch (outcome.getKind())
+		{
+			case SAVED:
+				setProNeeded(false);
+				historyAnswered();
+				answeredHistory = sent;
+				break;
+			case PRO_REQUIRED:
+				historyAnswered();
+				setProNeeded(true);
+				break;
+			case INVALID:
+				historyAnswered();
+				answeredHistory = sent;
+				break;
+			case UNAUTHORIZED:
+				clear();
+				break;
+			case NOT_SYNCED:
+				historyRetryAt = nextTry(historyFailures++, 0);
+				syncFirst.run();
+				break;
+			case UNAVAILABLE:
+			default:
+				historyRetryAt = nextTry(historyFailures++, outcome.getRetryAfterSeconds());
 				break;
 		}
 	}
@@ -332,15 +467,33 @@ public class FlipReporter
 		failures = 0;
 	}
 
-	private void retryLater(long serverSeconds)
+	private void historyAnswered()
 	{
-		Duration wait = FIRST_RETRY.multipliedBy(1L << Math.min(failures++, 4));
+		history = null;
+		historyFailures = 0;
+	}
+
+	/** What the website said about Pro counts for the offers and the history alike. */
+	private void setProNeeded(boolean needed)
+	{
+		proNeeded = needed;
+		if (needed)
+		{
+			retryAt = clock.get().plus(PRO_RETRY);
+			historyRetryAt = retryAt;
+		}
+		showPro();
+	}
+
+	private Instant nextTry(int failed, long serverSeconds)
+	{
+		Duration wait = FIRST_RETRY.multipliedBy(1L << Math.min(failed, 4));
 		if (wait.compareTo(LAST_RETRY) > 0)
 		{
 			wait = LAST_RETRY;
 		}
 		final Duration asked = Duration.ofSeconds(Math.min(serverSeconds, PRO_RETRY.getSeconds()));
-		retryAt = clock.get().plus(asked.compareTo(wait) > 0 ? asked : wait);
+		return clock.get().plus(asked.compareTo(wait) > 0 ? asked : wait);
 	}
 
 	/** Drop every report. A wait the website asked for still stands. */
@@ -352,6 +505,7 @@ public class FlipReporter
 		owner = -1L;
 		due = Instant.MAX;
 		failures = 0;
+		historyAnswered();
 	}
 
 	private void showPro()

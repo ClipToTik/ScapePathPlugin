@@ -81,18 +81,46 @@ public class UpdatesServiceTest
 	}
 
 	@Test
-	public void aFinishedBuyIsSaidOnItsOwnLineAndOnce()
+	public void chatGetsAtMostOneLineEveryFifteenMinutes()
 	{
 		service.onTick(1);
 		answer(flipNews("bought:a"));
 		service.onTick(1);
-		assertEquals(java.util.Arrays.asList("About the duel", "About bought:a"), chat);
-		now = now.plusSeconds(300);
 		service.onTick(1);
-		answer(flipNews("bought:a", "bought:b", "bought:c"));
+		assertEquals(Collections.singletonList("About the duel"), chat);
+
+		// A busy flipper: something new with every answer.
+		String[] ids = {"bought:a"};
+		for (int i = 0; i < 29; i++)
+		{
+			now = now.plusSeconds(30);
+			service.onOffersSaved();
+			service.onTick(1);
+			ids = java.util.Arrays.copyOf(ids, ids.length + 1);
+			ids[ids.length - 1] = "bought:" + i;
+			answer(flipNews(ids));
+			service.onTick(1);
+		}
+		assertEquals("quiet until the 15 minutes are over", 1, chat.size());
+		now = now.plusSeconds(30);
 		service.onTick(1);
-		assertEquals("several at once make one line", 3, chat.size());
-		assertTrue(chat.get(2), chat.get(2).contains("what to sell for"));
+		assertEquals("then one line for all of it", 2, chat.size());
+		assertTrue(chat.get(1), chat.get(1).contains("what to sell for"));
+		now = now.plusSeconds(3600);
+		service.onTick(1);
+		service.onTick(1);
+		assertEquals("and never again", 2, chat.size());
+	}
+
+	@Test
+	public void moreCurrentNewsThanEverStillIsNotRepeated()
+	{
+		final NewsAnnouncer announcer = new NewsAnnouncer(() -> true, () -> stored, v -> stored = v);
+		final String[] ids = new String[150];
+		java.util.Arrays.setAll(ids, i -> "bought:" + i);
+		assertTrue(announcer.nextFlip(flipNews(ids).getUpdates()) != null);
+		announcer.next(news(null, "duel:1").getUpdates());
+		assertNull(announcer.nextFlip(flipNews(ids).getUpdates()));
 	}
 
 	@Test
@@ -169,7 +197,7 @@ public class UpdatesServiceTest
 		assertEquals(1, chat.size());
 
 		// One new thing speaks for itself.
-		now = now.plusSeconds(300);
+		now = now.plusSeconds(900);
 		service.onTick(1);
 		answer(news("You have a duel and 2 competitions.", "duel:1", "live:a", "last-day:b"));
 		service.onTick(1);
@@ -192,7 +220,7 @@ public class UpdatesServiceTest
 	public void rememberedNewsStaysBounded()
 	{
 		final NewsAnnouncer announcer = new NewsAnnouncer(() -> true, () -> stored, v -> stored = v);
-		for (int i = 0; i < 300; i++)
+		for (int i = 0; i < 700; i++)
 		{
 			announcer.next(news(null, "month", "n" + i).getUpdates());
 		}

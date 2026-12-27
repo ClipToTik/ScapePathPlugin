@@ -10,9 +10,11 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.Quest;
 import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
+import net.runelite.api.widgets.Widget;
 
 /**
  * In-memory {@link GameStateAccessor} for unit tests. No RuneLite login required.
@@ -28,6 +30,8 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	private int accountTypeVarbit = -1;
 	private int world = 0;
 	private boolean temporaryWorld = false;
+	private GrandExchangeOffer[] offers = {};
+	private Widget[] tradeHistory = {};
 
 	private final Map<Skill, Integer> levels = new EnumMap<>(Skill.class);
 	private final Map<Skill, Integer> xp = new EnumMap<>(Skill.class);
@@ -61,6 +65,18 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	public FakeGameStateAccessor temporaryWorld(boolean on)
 	{
 		this.temporaryWorld = on;
+		return this;
+	}
+
+	public FakeGameStateAccessor offers(GrandExchangeOffer... slots)
+	{
+		this.offers = slots;
+		return this;
+	}
+
+	public FakeGameStateAccessor tradeHistory(Widget... widgets)
+	{
+		this.tradeHistory = widgets;
 		return this;
 	}
 
@@ -205,6 +221,18 @@ public class FakeGameStateAccessor implements GameStateAccessor
 	public boolean isTemporaryWorld()
 	{
 		return temporaryWorld;
+	}
+
+	@Override
+	public GrandExchangeOffer[] getGrandExchangeOffers()
+	{
+		return offers;
+	}
+
+	@Override
+	public Widget[] getTradeHistoryWidgets()
+	{
+		return tradeHistory;
 	}
 
 	@Override

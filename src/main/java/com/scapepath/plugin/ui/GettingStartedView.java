@@ -71,21 +71,30 @@ class GettingStartedView extends JPanel
 
 	void setSynced(boolean synced)
 	{
-		this.synced = synced;
-		rebuild();
+		if (synced != this.synced)
+		{
+			this.synced = synced;
+			rebuild();
+		}
 	}
 
 	void setEntered(boolean entered)
 	{
-		this.entered = entered;
-		rebuild();
+		if (entered != this.entered)
+		{
+			this.entered = entered;
+			rebuild();
+		}
 	}
 
 	void setSettings(boolean drops, boolean flips)
 	{
-		this.drops = drops;
-		this.flips = flips;
-		rebuild();
+		if (drops != this.drops || flips != this.flips)
+		{
+			this.drops = drops;
+			this.flips = flips;
+			rebuild();
+		}
 	}
 
 	private void finish()

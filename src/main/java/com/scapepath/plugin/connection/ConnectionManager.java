@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -331,6 +332,18 @@ public class ConnectionManager
 	 */
 	public boolean sendOffers(String offersJson, Consumer<ScapePathTransport.OffersOutcome> onResult)
 	{
+		return report(transport::offers, offersJson, onResult);
+	}
+
+	/** Report the Grand Exchange history tab, on the same terms as {@link #sendOffers}. */
+	public boolean sendHistory(String historyJson, Consumer<ScapePathTransport.OffersOutcome> onResult)
+	{
+		return report(transport::history, historyJson, onResult);
+	}
+
+	private boolean report(BiFunction<String, String, ScapePathTransport.OffersOutcome> request, String json,
+		Consumer<ScapePathTransport.OffersOutcome> onResult)
+	{
 		final String token = tokenStore.get();
 		if (!syncEnabled.getAsBoolean() || token == null || token.isEmpty())
 		{
@@ -345,7 +358,7 @@ public class ConnectionManager
 				// Re-check the opt-in when the request would actually go out.
 				if (syncEnabled.getAsBoolean())
 				{
-					outcome = transport.offers(token, offersJson);
+					outcome = request.apply(token, json);
 				}
 			}
 			finally

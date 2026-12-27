@@ -10,6 +10,7 @@ import com.scapepath.plugin.updates.PluginUpdates.Holding;
 import com.scapepath.plugin.updates.PluginUpdates.Offer;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
@@ -26,6 +27,8 @@ class FlipsView extends JPanel
 	/** Puts an item's picture on a label once it has loaded. */
 	private BiConsumer<Integer, JLabel> itemIcons = (id, label) -> { };
 	private Consumer<String> browser = url -> { };
+
+	@Nullable private Flips shown;
 
 	FlipsView()
 	{
@@ -44,6 +47,11 @@ class FlipsView extends JPanel
 	/** Null hides it: flips aren't tracked for this character. */
 	void setFlips(@Nullable Flips flips)
 	{
+		if (Objects.equals(flips, shown))
+		{
+			return;
+		}
+		shown = flips;
 		removeAll();
 		setVisible(flips != null);
 		if (flips != null)

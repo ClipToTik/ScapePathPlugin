@@ -25,6 +25,7 @@ public class GatedScapePathTransportTest
 		int dropCalls;
 		int updatesCalls;
 		int offersCalls;
+		int historyCalls;
 
 		@Override
 		public LinkOutcome link(String code, @Nullable Long accountHash, @Nullable String rsn,
@@ -55,6 +56,13 @@ public class GatedScapePathTransportTest
 		}
 
 		@Override
+		public OffersOutcome history(String deviceToken, String historyJson)
+		{
+			historyCalls++;
+			return OffersOutcome.of(OffersOutcome.Kind.SAVED);
+		}
+
+		@Override
 		public UpdatesOutcome updates(String deviceToken, long accountHash)
 		{
 			updatesCalls++;
@@ -80,6 +88,7 @@ public class GatedScapePathTransportTest
 		gated.drop("token", "{}");
 		gated.updates("token", 1L);
 		gated.offers("token", "{}");
+		gated.history("token", "{}");
 
 		// The real transport was never touched — no request left the process.
 		assertEquals(0, delegate.linkCalls);
@@ -87,6 +96,7 @@ public class GatedScapePathTransportTest
 		assertEquals(0, delegate.dropCalls);
 		assertEquals(0, delegate.updatesCalls);
 		assertEquals(0, delegate.offersCalls);
+		assertEquals(0, delegate.historyCalls);
 		assertEquals(0, delegate.disconnectCalls);
 
 		// And callers get safe, non-authenticating outcomes.
@@ -114,16 +124,20 @@ public class GatedScapePathTransportTest
 	}
 
 	@Test
-	public void offersAlsoNeedTheirOwnSwitch()
+	public void offersAndHistoryAlsoNeedTheirOwnSwitch()
 	{
 		final CountingTransport delegate = new CountingTransport();
 		final boolean[] flips = {false};
 		final GatedScapePathTransport gated = new GatedScapePathTransport(delegate, () -> true, () -> flips[0]);
 		assertEquals(ScapePathTransport.OffersOutcome.Kind.UNAVAILABLE, gated.offers("token", "{}").getKind());
+		assertEquals(ScapePathTransport.OffersOutcome.Kind.UNAVAILABLE, gated.history("token", "{}").getKind());
 		assertEquals(0, delegate.offersCalls);
+		assertEquals(0, delegate.historyCalls);
 		flips[0] = true;
 		assertEquals(ScapePathTransport.OffersOutcome.Kind.SAVED, gated.offers("token", "{}").getKind());
+		assertEquals(ScapePathTransport.OffersOutcome.Kind.SAVED, gated.history("token", "{}").getKind());
 		assertEquals(1, delegate.offersCalls);
+		assertEquals(1, delegate.historyCalls);
 	}
 
 	@Test

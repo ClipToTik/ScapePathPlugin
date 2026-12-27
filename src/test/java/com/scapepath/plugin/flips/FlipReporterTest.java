@@ -22,6 +22,7 @@ import static net.runelite.api.GrandExchangeOfferState.CANCELLED_BUY;
 import static net.runelite.api.GrandExchangeOfferState.EMPTY;
 import static net.runelite.api.GrandExchangeOfferState.SELLING;
 import static net.runelite.api.GrandExchangeOfferState.SOLD;
+import net.runelite.api.widgets.Widget;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -37,6 +38,7 @@ public class FlipReporterTest
 
 	private final FakeGameStateAccessor game = new FakeGameStateAccessor().loggedIn("Zezima", 301, 0, A);
 	private final List<String> sent = new ArrayList<>();
+	private final List<String> histories = new ArrayList<>();
 	private final List<Consumer<OffersOutcome>> answers = new ArrayList<>();
 	private final List<Boolean> pro = new ArrayList<>();
 	private Instant now = Instant.parse("2026-12-26T12:00:00Z");
@@ -56,6 +58,15 @@ public class FlipReporterTest
 				return false;
 			}
 			sent.add(json);
+			answers.add(onResult);
+			return true;
+		}, (json, onResult) ->
+		{
+			if (!connected)
+			{
+				return false;
+			}
+			histories.add(json);
 			answers.add(onResult);
 			return true;
 		}, () -> syncs++, pro::add, () -> saves++);
@@ -409,11 +420,245 @@ public class FlipReporterTest
 		assertTrue(sent.isEmpty());
 	}
 
+	/* ------------------------------ slots that were already there ------------------------------ */
+
+	@Test
+	public void startingWhileLoggedInReportsEverySlotOnce()
+	{
+		game.offers(slot(BUYING, 4000, 3_180_000), slot(EMPTY, 0, 0), slot(SOLD, 10_000, 9_000_000));
+		tickAfter(0);
+		tickAfter(5);
+		assertEquals("1:BUYING:4000 2:EMPTY 3:SOLD:10000", offers(0));
+		answer(Kind.SAVED);
+		tickAfter(60);
+		assertEquals(1, sent.size());
+	}
+
+	@Test
+	public void turningItOnReportsEverySlotOnceEachTime()
+	{
+		on = false;
+		game.offers(slot(BUYING, 4000, 3_180_000));
+		tickAfter(60);
+		assertTrue(sent.isEmpty());
+		for (int i = 0; i < 2; i++)
+		{
+			on = true;
+			tickAfter(0);
+			tickAfter(5);
+			answer(Kind.SAVED);
+			tickAfter(60);
+			assertEquals(i + 1, sent.size());
+			assertTrue(offers(i), offers(i).endsWith(":BUYING:4000"));
+			on = false;
+			tickAfter(1);
+		}
+	}
+
+	@Test
+	public void aSlotTheClientAlreadyReportedIsNotRepeated()
+	{
+		game.offers(slot(BUYING, 4000, 3_180_000));
+		offer(0, BUYING, 4000, 3_180_000);
+		tickAfter(5);
+		tickAfter(5);
+		assertEquals("1:BUYING:4000", offers(0));
+	}
+
+	@Test
+	public void loggingInOrHoppingLeavesItToTheClient()
+	{
+		// They look empty until the client has reported them, and that isn't a collected offer.
+		game.loggedOut().offers(slot(EMPTY, 0, 0));
+		r.onLogin();
+		game.loggedIn("Zezima", 301, 0, A);
+		tickAfter(60);
+		tickAfter(60);
+		assertTrue(sent.isEmpty());
+
+		start();
+		r.onHop();
+		tickAfter(60);
+		tickAfter(60);
+		assertTrue(sent.isEmpty());
+	}
+
+	@Test
+	public void linkingLaterStillReportsTheSlots()
+	{
+		connected = false;
+		game.offers(slot(BUYING, 4000, 3_180_000));
+		tickAfter(5);
+		tickAfter(60);
+		assertTrue(sent.isEmpty());
+		connected = true;
+		tickAfter(5);
+		tickAfter(30); // a filling offer is paced
+		assertEquals(1, sent.size());
+		assertTrue(offers(0), offers(0).endsWith(":BUYING:4000"));
+	}
+
+	@Test
+	public void slotsOnATemporaryWorldAreNotReported()
+	{
+		game.temporaryWorld(true).offers(slot(BUYING, 4000, 3_180_000));
+		tickAfter(60);
+		tickAfter(60);
+		assertTrue(sent.isEmpty());
+	}
+
+	/* ------------------------------ the history tab ------------------------------ */
+
+	@Test
+	public void sendsTheHistoryExactlyAsTheWebsiteExpects()
+	{
+		openHistory(SALE, PURCHASE);
+		assertEquals("[{\"schemaVersion\":1,\"accountHash\":\"42\",\"trades\":["
+			+ "{\"side\":\"SELL\",\"itemId\":22983,\"quantity\":7,\"gp\":51100000},"
+			+ "{\"side\":\"BUY\",\"itemId\":22983,\"quantity\":7,\"gp\":53210605}]}]", histories.toString());
+	}
+
+	@Test
+	public void theHistoryIsSentAgainOnlyWhenItChanged()
+	{
+		openHistory(PURCHASE);
+		answer(Kind.SAVED);
+		openHistory(PURCHASE);
+		assertEquals(1, histories.size());
+		openHistory(SALE, PURCHASE);
+		assertEquals(2, histories.size());
+	}
+
+	@Test
+	public void aRefusedHistoryIsNeverRepeated()
+	{
+		openHistory(PURCHASE);
+		answer(Kind.INVALID);
+		openHistory(PURCHASE);
+		tickAfter(3600);
+		assertEquals(1, histories.size());
+	}
+
+	@Test
+	public void anUnreadableHistoryIsNotSent()
+	{
+		openHistory(PURCHASE, HistoryTabTest.row("Sold:", 385, 1, "?"));
+		openHistory();
+		assertTrue(histories.isEmpty());
+	}
+
+	@Test
+	public void aHistoryNobodyAnsweredGoesOutAgainWithoutHoldingUpOffers()
+	{
+		openHistory(PURCHASE);
+		answer(Kind.UNAVAILABLE);
+		offer(0, BUYING, 1000, 800_000);
+		tickAfter(5);
+		assertEquals(1, sent.size());
+		tickAfter(60);
+		assertEquals("one request at a time", 1, histories.size());
+		answer(Kind.SAVED);
+		tickAfter(0);
+		assertEquals(2, histories.size());
+		assertEquals(histories.get(0), histories.get(1));
+		answer(Kind.NOT_SYNCED);
+		assertEquals(1, syncs);
+	}
+
+	@Test
+	public void aNewerHistoryReplacesTheOneStillOut()
+	{
+		openHistory(PURCHASE);
+		openHistory(SALE, PURCHASE);
+		assertEquals(1, histories.size());
+		answer(Kind.SAVED);
+		tickAfter(0);
+		assertEquals(2, histories.size());
+		assertTrue(histories.get(1).contains("SELL"));
+	}
+
+	@Test
+	public void withoutProTheHistoryAlsoWaitsAnHour()
+	{
+		openHistory(PURCHASE);
+		answer(Kind.PRO_REQUIRED);
+		assertEquals("[true]", pro.toString());
+		openHistory(PURCHASE);
+		offer(0, BUYING, 1000, 800_000);
+		tickAfter(3599);
+		assertEquals(1, histories.size());
+		assertTrue(sent.isEmpty());
+		tickAfter(1);
+		answer(Kind.SAVED);
+		assertEquals("[true, false]", pro.toString());
+		tickAfter(0);
+		assertEquals("it was dropped, not saved, so it is sent again", 2, histories.size());
+	}
+
+	@Test
+	public void theHistoryNeedsTheSwitchAndANormalWorld()
+	{
+		on = false;
+		openHistory(PURCHASE);
+		on = true;
+		game.tradeHistory();
+		tickAfter(60);
+		game.temporaryWorld(true);
+		openHistory(PURCHASE);
+		game.tradeHistory();
+		game.temporaryWorld(false);
+		tickAfter(60);
+		assertTrue(histories.isEmpty());
+	}
+
+	@Test
+	public void anotherAccountNeverGetsThisHistory()
+	{
+		openHistory(PURCHASE);
+		answer(Kind.UNAVAILABLE);
+		game.loggedOut();
+		r.onLogout();
+		r.onLogin();
+		game.loggedIn("Alt", 301, 0, B).tradeHistory();
+		tickAfter(3600);
+		assertEquals(1, histories.size());
+		openHistory(PURCHASE);
+		assertTrue(histories.get(1), histories.get(1).contains("\"accountHash\":\"43\""));
+	}
+
+	@Test
+	public void turningItOnWithTheTabOpenReadsIt()
+	{
+		on = false;
+		openHistory(PURCHASE);
+		assertTrue(histories.isEmpty());
+		on = true;
+		tickAfter(1);
+		assertEquals(1, histories.size());
+	}
+
 	/* ------------------------------ helpers ------------------------------ */
+
+	private static final Widget[] PURCHASE = HistoryTabTest.row("Bought:", HistoryTabTest.HYDRA_LEATHER, 7,
+		HistoryTabTest.price(53_210_605, 0, 7));
+	private static final Widget[] SALE = HistoryTabTest.row("Sold:", HistoryTabTest.HYDRA_LEATHER, 7,
+		HistoryTabTest.price(51_100_000, 1_022_000, 7));
+
+	private void openHistory(Widget[]... rows)
+	{
+		game.tradeHistory(HistoryTabTest.tab(rows));
+		r.onHistoryTab();
+		tickAfter(0);
+	}
 
 	private void offer(int slot, GrandExchangeOfferState state, int quantity, long spent)
 	{
-		r.onOffer(slot, new GrandExchangeOffer()
+		r.onOffer(slot, slot(state, quantity, spent));
+	}
+
+	private static GrandExchangeOffer slot(GrandExchangeOfferState state, int quantity, long spent)
+	{
+		return new GrandExchangeOffer()
 		{
 			@Override public int getQuantitySold() { return quantity; }
 			@Override public int getItemId() { return SHARK; }
@@ -421,7 +666,7 @@ public class FlipReporterTest
 			@Override public long getPrice() { return 800; }
 			@Override public long getSpent() { return spent; }
 			@Override public GrandExchangeOfferState getState() { return state; }
-		});
+		};
 	}
 
 	private void tickAfter(int seconds)

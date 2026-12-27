@@ -35,6 +35,9 @@ public class UpdatesService
 	/** A sync may ask for fresh standings early, but not more often than this. */
 	static final Duration AFTER_SYNC_GAP = Duration.ofSeconds(30);
 
+	/** Chat is for playing: at most one line in this time. What is new meanwhile makes one line together. */
+	static final Duration CHAT_GAP = Duration.ofMinutes(15);
+
 	private final NewsAnnouncer announcer;
 	private final Supplier<Instant> clock;
 
@@ -46,6 +49,7 @@ public class UpdatesService
 	private long accountHash = -1L;
 	private Instant nextAt = Instant.EPOCH;
 	private Instant lastAskedAt = Instant.EPOCH;
+	private Instant nextChatAt = Instant.EPOCH;
 	private boolean inFlight;
 	private boolean connected;
 	private boolean failing;
@@ -103,21 +107,27 @@ public class UpdatesService
 		{
 			return;
 		}
-		if (toAnnounce != null)
+		final Instant now = clock.get();
+		// Here rather than when the answer lands, so the player is certainly in game.
+		if (toAnnounce != null && !now.isBefore(nextChatAt))
 		{
-			// Here rather than when the answer lands, so the player is certainly in game.
-			final PluginUpdates said = toAnnounce;
-			toAnnounce = null;
-			for (String message : new String[]{announcer.next(said), announcer.nextFlip(said)})
+			String message = announcer.next(toAnnounce);
+			if (message == null)
 			{
-				if (message != null)
-				{
-					chat.accept(message);
-				}
+				message = announcer.nextFlip(toAnnounce);
+			}
+			if (message == null)
+			{
+				toAnnounce = null;
+			}
+			else
+			{
+				// Kept, because there may be a line about flips for next time.
+				nextChatAt = now.plus(CHAT_GAP);
+				chat.accept(message);
 			}
 		}
 
-		final Instant now = clock.get();
 		if (inFlight || now.isBefore(nextAt))
 		{
 			return;

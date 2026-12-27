@@ -93,8 +93,9 @@ public interface ScapePathConfig extends Config
 		name = "Track my flips",
 		description = "Fill in My flips on ScapePath from your own Grand Exchange offers, and show what to sell for. Sends the "
 			+ "item, price, amounts and slot of each of your offers, and whether it is filling, finished, "
-			+ "cancelled or collected. Needs ScapePath Pro, account data sync on and a connected account.",
-		warning = "This plugin submits your IP address and your Grand Exchange offers to a 3rd-party server not controlled or verified by Runelite developers.",
+			+ "cancelled or collected. When you open the Grand Exchange history tab, also sends the trades it "
+			+ "lists: bought or sold, the item, amount and total gp. Needs ScapePath Pro, account data sync on and a connected account.",
+		warning = "This plugin submits your IP address, your Grand Exchange offers and your Grand Exchange trade history to a 3rd-party server not controlled or verified by Runelite developers.",
 		section = accountSyncSection,
 		position = 2
 	)
@@ -107,7 +108,7 @@ public interface ScapePathConfig extends Config
 		keyName = KEY_EVENT_MESSAGES,
 		name = "Chat messages",
 		description = "Show one chat message, only to you, when there is something new in your ScapePath duel "
-			+ "or competitions, or a tracked flip is ready to sell. Each thing is mentioned once. Needs account data sync on and a connected account.",
+			+ "or competitions, or a tracked flip is ready to sell. Each thing is mentioned once, with at least 15 minutes between messages. Needs account data sync on and a connected account.",
 		section = accountSyncSection,
 		position = 3
 	)

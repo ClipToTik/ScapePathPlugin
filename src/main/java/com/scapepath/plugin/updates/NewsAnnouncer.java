@@ -28,8 +28,11 @@ public class NewsAnnouncer
 {
 	/** Not a {@code @ConfigItem}, so it never shows in settings. */
 	static final String KEY_SEEN = "seenNews";
-	/** Far more than can be current at once; only long-finished news is forgotten. */
-	static final int MAX_REMEMBERED = 100;
+	/**
+	 * Far more than can be current at once, so only long-finished news is forgotten. Anything
+	 * forgotten while it is still current would be said again and again.
+	 */
+	static final int MAX_REMEMBERED = 500;
 
 	private final BooleanSupplier enabled;
 	private final Supplier<String> load;

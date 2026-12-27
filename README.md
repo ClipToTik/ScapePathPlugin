@@ -25,12 +25,13 @@ synchronizes to your ScapePath account when you choose to connect.
      separate setting, off by default.
   6. Optionally turn on **Track my flips** to have My flips on the website fill itself in from
      your own Grand Exchange offers (`POST /api/runelite/offers`): the item, price, amounts and
-     slot of each. The panel then shows what to sell each buy for, and warns you when the price
+     slot of each. When you open the Grand Exchange history tab, the trades it lists are sent too
+     (`POST /api/runelite/history`), so My flips can suggest flips from before you turned this on. The panel then shows what to sell each buy for, and warns you when the price
      drops under an open buy offer or under something you hold. It needs ScapePath Pro and is a separate setting, off by default.
   7. While you are logged in, the panel shows your ScapePath duel, Skill of the Month, weekly
      skill and boss races and Clan Clash below **Sync now** (`POST /api/runelite/updates`,
      asked at most every few minutes). When something is new you get one chat message, only
-     visible to you, and never the same one twice. Turn it off with **Chat messages**.
+     visible to you, never the same one twice, and at least 15 minutes apart. Turn it off with **Chat messages**.
   8. **Disconnect** from the panel (or from the website) revokes the connection.
 - **Nothing is sent until you connect**, only your own account state is ever sent, and the
   device token is a revocable ScapePath credential — never a RuneScape/Jagex/Google/
@@ -157,7 +158,9 @@ com.scapepath.plugin
 │   └── DropMessages          reads kill count, collection log and pet game messages
 ├── flips
 │   ├── FlipReporter          queues and sends the player's own GE offers (opt-in)
-│   └── OfferReport           how one slot stood at one moment
+│   ├── OfferReport           how one slot stood at one moment
+│   ├── HistoryTab            reads the trades in the GE history tab, all or nothing
+│   └── Trade                 one trade from that tab
 ├── updates
 │   ├── PluginUpdates         the duel, competitions, flips and news the website sends
 │   ├── UpdatesParser         tolerant JSON reader for that answer
@@ -206,7 +209,7 @@ com.scapepath.plugin
 │   ├── JsonWriter            deterministic, reflection-free JSON builder
 │   ├── SnapshotPayloadSerializer  AccountSnapshot → versioned JSON (no HTTP)
 │   ├── PayloadPreview        local "what would be sent" description
-│   ├── ScapePathTransport    HTTPS transport seam (link/sync/drop/offers/updates/disconnect)
+│   ├── ScapePathTransport    HTTPS transport seam (link/sync/drop/offers/history/updates/disconnect)
 │   └── OkHttpScapePathTransport  the ONE networking class (RuneLite-bundled OkHttp, HTTPS)
 └── ui
     ├── ScapePathPanel        side panel: connection controls + data disclosure

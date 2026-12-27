@@ -211,7 +211,25 @@ in the panel and waits an hour before asking again.
 - Offers are only ever sent for the character that made them. Turning the setting off drops
   anything not sent yet.
 - Nothing is sent on Leagues, Deadman, beta, tournament or speedrunning worlds.
+- When you turn the setting on, or the plugin starts, while you are logged in, every slot is sent once.
 - Other players' offers, and who you traded with, are never read or sent.
+
+#### Trades in the history tab
+
+With the same setting on, opening the Grand Exchange history tab sends the trades it lists to
+`POST /api/runelite/history`, so My flips can suggest flips from before you turned the setting on:
+
+```json
+{"schemaVersion":1,"accountHash":"42","trades":[
+ {"side":"SELL","itemId":22983,"quantity":7,"gp":51100000},
+ {"side":"BUY","itemId":22983,"quantity":7,"gp":53210605}]}
+```
+
+- Newest first, as the game lists them. `gp` is the total for the whole trade before tax.
+- The tab is only read when you open it, or when it is already open as tracking starts. The whole
+  list is sent each time it has changed, and replaces the one before.
+- If any line can't be read for certain, nothing is sent.
+- The Pro check, the character check and the skipped worlds are the same as for offers.
 
 ### Duel and competition standings
 

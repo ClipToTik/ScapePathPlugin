@@ -32,6 +32,9 @@ public interface ScapePathTransport
 	/** Report how the player's Grand Exchange offers stand. Safe to repeat with the same payload. */
 	OffersOutcome offers(String deviceToken, String offersJson);
 
+	/** Report the trades the Grand Exchange history tab lists. Replaces the last list. */
+	OffersOutcome history(String deviceToken, String historyJson);
+
 	/** Read the duel, competitions and news for one character. Changes nothing on the server. */
 	UpdatesOutcome updates(String deviceToken, long accountHash);
 
@@ -132,7 +135,7 @@ public interface ScapePathTransport
 		}
 	}
 
-	/** Outcome of reporting Grand Exchange offers. */
+	/** Outcome of reporting Grand Exchange offers or the history tab. */
 	final class OffersOutcome
 	{
 		/** {@code NOT_SYNCED} means the character has to be synced before its offers are taken. */

@@ -185,22 +185,33 @@ class OkHttpScapePathTransport implements ScapePathTransport
 	@Override
 	public OffersOutcome offers(String deviceToken, String offersJson)
 	{
+		return report("offers", deviceToken, offersJson);
+	}
+
+	@Override
+	public OffersOutcome history(String deviceToken, String historyJson)
+	{
+		return report("history", deviceToken, historyJson);
+	}
+
+	private OffersOutcome report(String endpoint, String deviceToken, String json)
+	{
 		final Request request = new Request.Builder()
-			.url(url("api/runelite/offers"))
+			.url(url("api/runelite/" + endpoint))
 			.header("Authorization", "Bearer " + deviceToken)
-			.post(RequestBody.create(JSON, offersJson))
+			.post(RequestBody.create(JSON, json))
 			.build();
 
 		try (Response response = client.newCall(request).execute())
 		{
 			final int status = response.code();
-			log.debug("ScapePath offers: status {}", status);
+			log.debug("ScapePath {}: status {}", endpoint, status);
 			return offersOutcome(status, status == 200 ? parse(response) : null,
 				parseRetryAfter(response.header("Retry-After")));
 		}
 		catch (IOException e)
 		{
-			log.debug("ScapePath offers: network error");
+			log.debug("ScapePath {}: network error", endpoint);
 			return OffersOutcome.of(OffersOutcome.Kind.UNAVAILABLE);
 		}
 	}

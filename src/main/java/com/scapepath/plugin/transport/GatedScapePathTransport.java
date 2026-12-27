@@ -104,6 +104,16 @@ public class GatedScapePathTransport implements ScapePathTransport
 	}
 
 	@Override
+	public OffersOutcome history(String deviceToken, String historyJson)
+	{
+		if (blocked() || !offersAllowed.getAsBoolean())
+		{
+			return OffersOutcome.of(OffersOutcome.Kind.UNAVAILABLE);
+		}
+		return delegate.history(deviceToken, historyJson);
+	}
+
+	@Override
 	public UpdatesOutcome updates(String deviceToken, long accountHash)
 	{
 		if (blocked())

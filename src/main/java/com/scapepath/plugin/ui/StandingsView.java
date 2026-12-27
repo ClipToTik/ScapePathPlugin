@@ -47,6 +47,8 @@ class StandingsView extends JPanel
 
 	/** Re-reads the lines that count XP live, without rebuilding the cards. */
 	private final List<Runnable> liveLines = new ArrayList<>();
+	/** The same for the lines that say how long is left. */
+	private final List<Runnable> timeLines = new ArrayList<>();
 
 	StandingsView()
 	{
@@ -74,8 +76,11 @@ class StandingsView extends JPanel
 
 	void setView(UpdatesView next)
 	{
-		view = next;
-		rebuild();
+		if (!next.equals(view))
+		{
+			view = next;
+			rebuild();
+		}
 	}
 
 	/** XP per skill as the game shows it now; empty when it must not be counted. */
@@ -88,10 +93,23 @@ class StandingsView extends JPanel
 		}
 	}
 
-	void rebuild()
+	void refreshTimes()
+	{
+		timeLines.forEach(Runnable::run);
+	}
+
+	private JLabel timeLine(Supplier<String> text)
+	{
+		final JLabel line = Ui.line(text.get(), Ui.MUTED);
+		timeLines.add(() -> line.setText(text.get()));
+		return line;
+	}
+
+	private void rebuild()
 	{
 		removeAll();
 		liveLines.clear();
+		timeLines.clear();
 		switch (view.getStatus())
 		{
 			case READY:
@@ -207,7 +225,7 @@ class StandingsView extends JPanel
 		card.add(Ui.line("Most " + d.getMeasure() + " wins", Ui.MUTED));
 		if (d.getEndsAt() != null)
 		{
-			card.add(Ui.line(ends(d.getEndsAt()), Ui.MUTED));
+			card.add(timeLine(() -> ends(d.getEndsAt())));
 		}
 		return card;
 	}
@@ -352,7 +370,7 @@ class StandingsView extends JPanel
 		final Instant when = c.getPhase() == Phase.UPCOMING ? c.getStartsAt() : c.getEndsAt();
 		if (when != null && c.getPhase() != Phase.FINISHED)
 		{
-			text.add(Ui.line(c.getPhase() == Phase.UPCOMING ? "Starts in " + span(when) : ends(when), Ui.MUTED));
+			text.add(timeLine(() -> c.getPhase() == Phase.UPCOMING ? "Starts in " + span(when) : ends(when)));
 		}
 		return Ui.beside(text, Ui.tile(icon == null ? Ui.cup() : new JLabel(new ImageIcon(icon))));
 	}

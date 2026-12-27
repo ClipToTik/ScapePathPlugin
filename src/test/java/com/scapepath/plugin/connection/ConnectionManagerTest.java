@@ -81,6 +81,7 @@ public class ConnectionManagerTest
 		int dropCalls;
 		int updatesCalls;
 		int offersCalls;
+		int historyCalls;
 		OffersOutcome offersResult = OffersOutcome.of(OffersOutcome.Kind.SAVED);
 		UpdatesOutcome updatesResult = UpdatesOutcome.success(com.scapepath.plugin.updates.PluginUpdates.EMPTY);
 		String lastTokenSeen;
@@ -113,6 +114,14 @@ public class ConnectionManagerTest
 		{
 			offersCalls++;
 			lastTokenSeen = deviceToken;
+			return offersResult;
+		}
+
+		@Override
+		public OffersOutcome history(String deviceToken, String historyJson)
+		{
+			historyCalls++;
+			lastPayloadSeen = historyJson;
 			return offersResult;
 		}
 
@@ -190,6 +199,19 @@ public class ConnectionManagerTest
 		assertTrue(manager(new FakeTokenStore("tok"), t).sendOffers("{}", o -> got[0] = o));
 		assertEquals("tok", t.lastTokenSeen);
 		assertEquals(ScapePathTransport.OffersOutcome.Kind.SAVED, got[0].getKind());
+	}
+
+	@Test
+	public void theHistoryNeedsSyncOnAndALinkToo()
+	{
+		final FakeTransport t = new FakeTransport();
+		assertFalse(manager(new FakeTokenStore("tok"), t, () -> false).sendHistory("{}", o -> { }));
+		assertFalse(manager(new FakeTokenStore(null), t).sendHistory("{}", o -> { }));
+		assertEquals(0, t.historyCalls);
+		assertTrue(manager(new FakeTokenStore("tok"), t).sendHistory("[1]", o -> { }));
+		assertEquals("[1]", t.lastPayloadSeen);
+		assertEquals(1, t.historyCalls);
+		assertEquals(0, t.offersCalls);
 	}
 
 	@Test

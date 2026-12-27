@@ -65,7 +65,7 @@ public class ScapePathConfigTest
 		final ConfigItem item = ScapePathConfig.class.getMethod("trackFlips").getAnnotation(ConfigItem.class);
 		assertEquals("Track my flips", item.name());
 		assertEquals(ScapePathConfig.accountSyncSection, item.section());
-		for (String word : new String[]{"item", "price", "amounts", "slot"})
+		for (String word : new String[]{"item", "price", "amounts", "slot", "history tab"})
 		{
 			assertTrue(word, item.description().contains(word));
 		}

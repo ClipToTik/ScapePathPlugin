@@ -13,6 +13,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.Player;
@@ -20,7 +21,9 @@ import net.runelite.api.Quest;
 import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import net.runelite.api.WorldType;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.game.ItemManager;
 
 /**
@@ -156,6 +159,21 @@ public class RuneLiteGameStateAccessor implements GameStateAccessor
 			|| types.contains(WorldType.NOSAVE_MODE)
 			|| types.contains(WorldType.TOURNAMENT_WORLD)
 			|| types.contains(WorldType.QUEST_SPEEDRUNNING);
+	}
+
+	@Override
+	public GrandExchangeOffer[] getGrandExchangeOffers()
+	{
+		final GrandExchangeOffer[] offers = client.getGrandExchangeOffers();
+		return offers == null ? new GrandExchangeOffer[0] : offers;
+	}
+
+	@Override
+	public Widget[] getTradeHistoryWidgets()
+	{
+		final Widget list = client.getWidget(InterfaceID.GeHistory.LIST);
+		final Widget[] children = list == null ? null : list.getDynamicChildren();
+		return children == null ? new Widget[0] : children;
 	}
 
 	@Override

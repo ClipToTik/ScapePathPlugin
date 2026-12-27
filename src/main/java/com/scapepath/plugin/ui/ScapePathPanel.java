@@ -17,9 +17,11 @@ import com.scapepath.plugin.updates.UpdatesView;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -35,7 +37,9 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import net.runelite.client.ui.PluginPanel;
@@ -88,7 +92,7 @@ public class ScapePathPanel extends PluginPanel
 		"Bank contents",
 		"Wealth information",
 		"RSN / account metadata required for account association",
-		"Your Grand Exchange offers, only while \"Track my flips\" is on",
+		"Your Grand Exchange offers and the trades in your history tab, only while \"Track my flips\" is on",
 	};
 
 	/** Categories that are never transmitted, listed in the "Data shared" disclosure. */
@@ -113,6 +117,11 @@ public class ScapePathPanel extends PluginPanel
 
 	/** How often "2 minutes ago" and "Ends in 3h" are redrawn while the panel is on screen. */
 	private static final int CLOCK_MILLIS = 30_000;
+
+	/** Everything in the panel, top to bottom. These parts stay; only what is in them is redrawn. */
+	private final JPanel all = Ui.column();
+	/** "Synced 2 minutes ago", while connected. */
+	private JLabel syncLine;
 
 	private AccountSnapshot lastSnapshot;
 
@@ -155,7 +164,6 @@ public class ScapePathPanel extends PluginPanel
 		// height. Do NOT override the layout/border it sets up.
 		super(true);
 
-		final JPanel all = Ui.column();
 		all.add(header());
 
 		connectionPanel.setLayout(new BoxLayout(connectionPanel, BoxLayout.Y_AXIS));
@@ -205,13 +213,68 @@ public class ScapePathPanel extends PluginPanel
 		super.removeNotify();
 	}
 
-	private void refreshTimes()
+	void refreshTimes()
 	{
 		if (connLinked)
 		{
-			rebuildConnection();
-			standings.rebuild();
+			syncLine.setText(syncStatusText());
+			standings.refreshTimes();
 		}
+	}
+
+	/** Change the panel from any thread, without moving what the player is looking at. */
+	private void change(Runnable change)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			final JViewport viewport = getScrollPane().getViewport();
+			final int top = viewport.getViewPosition().y;
+			final Component reading = top == 0 ? null : partAt(viewport, top);
+			final int into = reading == null ? 0 : top - topOf(viewport, reading);
+			change.run();
+			if (reading != null && reading.isVisible() && !getScrollPane().isValid())
+			{
+				// Twice: wrapped text only knows its height once it has been given its real width.
+				getScrollPane().validate();
+				invalidateText(all);
+				getScrollPane().validate();
+				final int lowest = Math.max(0, viewport.getView().getHeight() - viewport.getHeight());
+				final int now = Math.min(lowest, topOf(viewport, reading) + into);
+				viewport.setViewPosition(new Point(0, now));
+			}
+		});
+	}
+
+	private static void invalidateText(Container in)
+	{
+		for (Component c : in.getComponents())
+		{
+			if (c instanceof JTextArea)
+			{
+				c.invalidate();
+			}
+			else if (c instanceof Container)
+			{
+				invalidateText((Container) c);
+			}
+		}
+	}
+
+	private Component partAt(JViewport viewport, int y)
+	{
+		for (Component part : all.getComponents())
+		{
+			if (part.isVisible() && topOf(viewport, part) + part.getHeight() > y)
+			{
+				return part;
+			}
+		}
+		return null;
+	}
+
+	private static int topOf(JViewport viewport, Component part)
+	{
+		return SwingUtilities.convertPoint(part, 0, 0, viewport.getView()).y;
 	}
 
 	/** Where the pictures come from and where clicks go. */
@@ -228,7 +291,7 @@ public class ScapePathPanel extends PluginPanel
 	/** Show new standings. Safe to call from any thread. */
 	public void updateStandings(UpdatesView view)
 	{
-		SwingUtilities.invokeLater(() ->
+		change(() ->
 		{
 			standings.setView(view);
 			final PluginUpdates u = view.getUpdates();
@@ -250,7 +313,7 @@ public class ScapePathPanel extends PluginPanel
 	/** The switches in the ScapePath settings, for the first-time steps. Safe to call from any thread. */
 	public void updateSettings(boolean sync, boolean drops, boolean trackFlips)
 	{
-		SwingUtilities.invokeLater(() ->
+		change(() ->
 		{
 			this.syncEnabled = sync;
 			this.flipsTracked = trackFlips;
@@ -279,7 +342,7 @@ public class ScapePathPanel extends PluginPanel
 	/** Update the connection area. Safe to call from any thread. */
 	public void updateConnection(ConnectionState state, boolean linked, Instant lastSync, String error)
 	{
-		SwingUtilities.invokeLater(() -> {
+		change(() -> {
 			this.connState = state == null ? ConnectionState.DISCONNECTED : state;
 			this.connLinked = linked;
 			this.connLastSync = lastSync;
@@ -293,7 +356,7 @@ public class ScapePathPanel extends PluginPanel
 	/** Say, or stop saying, that "Track my flips" needs Pro. Safe to call from any thread. */
 	public void updateFlipsNeedPro(boolean needed)
 	{
-		SwingUtilities.invokeLater(() -> {
+		change(() -> {
 			this.flipsNeedPro = needed;
 			started.setSettings(dropsPosted, flipsTracked && !needed);
 			showFlips();
@@ -326,11 +389,12 @@ public class ScapePathPanel extends PluginPanel
 		final String rsn = currentRsn();
 		final JPanel text = Ui.column();
 		text.add(Ui.bold(rsn == null ? "Connected" : rsn, Color.WHITE));
-		text.add(Ui.line(rsn == null ? syncStatusText() : "Connected", CONNECTED_GREEN));
+		syncLine = Ui.line(syncStatusText(), rsn == null ? CONNECTED_GREEN : Ui.MUTED);
 		if (rsn != null)
 		{
-			text.add(Ui.line(syncStatusText(), Ui.MUTED));
+			text.add(Ui.line("Connected", CONNECTED_GREEN));
 		}
+		text.add(syncLine);
 		card.add(Ui.beside(text, Ui.dot(connState == ConnectionState.OFFLINE ? ERROR_RED : CONNECTED_GREEN)));
 		card.add(Ui.gap(7));
 		card.add(Ui.primary("Sync now", () -> syncHandler.run()));
@@ -536,7 +600,7 @@ public class ScapePathPanel extends PluginPanel
 	 */
 	public void update(AccountSnapshot snapshot, boolean countXp)
 	{
-		SwingUtilities.invokeLater(() ->
+		change(() ->
 		{
 			final String before = currentRsn();
 			this.lastSnapshot = snapshot;

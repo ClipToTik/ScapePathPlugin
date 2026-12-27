@@ -23,6 +23,7 @@ import com.scapepath.plugin.connection.ConnectionState;
 import com.scapepath.plugin.connection.TokenStore;
 import com.scapepath.plugin.drops.DropReporter;
 import com.scapepath.plugin.flips.FlipReporter;
+import com.scapepath.plugin.flips.HistoryTab;
 import com.scapepath.plugin.game.BankTracker;
 import com.scapepath.plugin.game.CollectionLogDefinitions;
 import com.scapepath.plugin.game.CombatAchievementDefinitions;
@@ -34,6 +35,7 @@ import com.scapepath.plugin.transport.GatedScapePathTransport;
 import com.scapepath.plugin.transport.ScapePathTransport;
 import com.scapepath.plugin.ui.ScapePathPanel;
 import com.scapepath.plugin.updates.UpdatesService;
+import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -41,6 +43,7 @@ import java.util.Map;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Skill;
 import net.runelite.api.events.ChatMessage;
@@ -48,6 +51,7 @@ import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GrandExchangeOfferChanged;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetClosed;
@@ -56,6 +60,7 @@ import net.runelite.api.events.WorldChanged;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarPlayerID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatColorType;
 import net.runelite.client.chat.ChatMessageBuilder;
@@ -88,7 +93,8 @@ import net.runelite.http.api.loottracker.LootRecordType;
  * user explicitly connects their ScapePath account (entering a one-time code), the
  * normalized snapshot is synced over HTTPS via {@link ConnectionManager}; nothing is
  * transmitted otherwise. Big drops are posted only when the separate "Post big drops"
- * setting is on, and Grand Exchange offers only when "Track my flips" is.</p>
+ * setting is on, and Grand Exchange offers and trade history only when
+ * "Track my flips" is.</p>
  *
  * <p>Responsibilities kept here are lifecycle and orchestration only: registering
  * collectors, subscribing to RuneLite events, and driving snapshot rebuilds on the
@@ -104,6 +110,9 @@ import net.runelite.http.api.loottracker.LootRecordType;
 )
 public class ScapePathPlugin extends Plugin
 {
+	@Inject
+	private Client client;
+
 	@Inject
 	private ScapePathConfig config;
 
@@ -182,6 +191,10 @@ public class ScapePathPlugin extends Plugin
 	/** The first-time steps are over. Not a {@code @ConfigItem}, so it never shows in settings. */
 	private static final String KEY_STARTED = "gettingStartedDone";
 
+	/** The website's gold, and a darker one that can be read on the chatbox's own background. */
+	private static final Color CHAT_GOLD = new Color(0xE0, 0xB0, 0x32);
+	private static final Color CHAT_GOLD_ON_PARCHMENT = new Color(0x7A, 0x4E, 0x00);
+
 	private ScapePathPanel panel;
 	private NavigationButton navButton;
 
@@ -234,8 +247,8 @@ public class ScapePathPlugin extends Plugin
 		updateSettings();
 		final ScapePathPanel p = panel;
 		snapshotService.setListener(snapshot -> p.update(snapshot, !game.isTemporaryWorld()));
-		flipReporter.start(connectionManager::sendOffers, connectionManager::syncNow, p::updateFlipsNeedPro,
-			updatesService::onOffersSaved);
+		flipReporter.start(connectionManager::sendOffers, connectionManager::sendHistory, connectionManager::syncNow,
+			p::updateFlipsNeedPro, updatesService::onOffersSaved);
 		updatesService.start(connectionManager::fetchUpdates, p::updateStandings, this::showInChat);
 
 		navButton = NavigationButton.builder()
@@ -311,6 +324,10 @@ public class ScapePathPlugin extends Plugin
 		{
 			flipReporter.onHop();
 		}
+		else if (event.getGameState() == GameState.LOGGING_IN)
+		{
+			flipReporter.onLogin();
+		}
 
 		// Login (and other transitions) invalidate the snapshot.
 		if (event.getGameState() == GameState.LOGGED_IN
@@ -373,6 +390,15 @@ public class ScapePathPlugin extends Plugin
 	public void onGrandExchangeOfferChanged(GrandExchangeOfferChanged event)
 	{
 		flipReporter.onOffer(event.getSlot(), event.getOffer());
+	}
+
+	@Subscribe
+	public void onScriptPostFired(ScriptPostFired event)
+	{
+		if (event.getScriptId() == HistoryTab.FILLED_SCRIPT)
+		{
+			flipReporter.onHistoryTab();
+		}
 	}
 
 	@Subscribe
@@ -443,14 +469,14 @@ public class ScapePathPlugin extends Plugin
 		clientThread.invoke(snapshotService::rebuild);
 	}
 
-	/** One line in the chatbox that only this player sees. */
+	/** One line in the chatbox that only this player sees. Gold, because red reads as a warning. */
 	private void showInChat(String message)
 	{
+		final boolean dark = client.isResized() && client.getVarbitValue(VarbitID.CHATBOX_TRANSPARENCY) == 1;
 		chatMessageManager.queue(QueuedMessage.builder()
 			.type(ChatMessageType.CONSOLE)
 			.runeLiteFormattedMessage(new ChatMessageBuilder()
-				.append(ChatColorType.HIGHLIGHT)
-				.append("[ScapePath] ")
+				.append(dark ? CHAT_GOLD : CHAT_GOLD_ON_PARCHMENT, "ScapePath: ")
 				.append(ChatColorType.NORMAL)
 				.append(message)
 				.build())
